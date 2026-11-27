@@ -1,0 +1,2436 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="从 Loop Transformer 重新走红，看 MoE、AttnRes、mHC、Recycler、YOCO、DeepSeek-V4.1 与 Engram 如何拆解标准 Transformer 的绑定关系。">
+  <title>计算、存储与通信之间的交换 · Lastprismer</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f7f8fa;
+      --surface: #ffffff;
+      --surface-soft: #f2f4f8;
+      --text: #1f2328;
+      --muted: #5d6773;
+      --border: #dfe3e8;
+      --accent: #9832cf;
+      --accent-soft: rgba(152, 50, 207, 0.10);
+      --accent-border: rgba(152, 50, 207, 0.32);
+      --teal: #156758;
+      --teal-soft: rgba(21, 103, 88, 0.10);
+      --amber: #b45309;
+      --amber-soft: rgba(180, 83, 9, 0.10);
+      --code-bg: #eef1f5;
+      --shadow: 0 10px 30px rgba(31, 35, 40, 0.05);
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111318;
+        --surface: #181c23;
+        --surface-soft: #1f242e;
+        --text: #edf0f4;
+        --muted: #9da6b2;
+        --border: #2e3440;
+        --accent: #c481ea;
+        --accent-soft: rgba(196, 129, 234, 0.14);
+        --accent-border: rgba(196, 129, 234, 0.36);
+        --teal: #6fd3bd;
+        --teal-soft: rgba(111, 211, 189, 0.13);
+        --amber: #f3b15e;
+        --amber-soft: rgba(243, 177, 94, 0.14);
+        --code-bg: #232936;
+        --shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 1.5rem; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 14% 2%, var(--accent-soft), transparent 28rem),
+        var(--bg);
+      font-family: var(--font-sans);
+      font-size: 16.5px;
+      line-height: 1.82;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.2em;
+    }
+    a:hover { text-decoration-thickness: 2px; }
+    a:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .page-grid {
+      width: min(72rem, calc(100% - 2.4rem));
+      margin: 0 auto;
+      padding: clamp(2.2rem, 5vw, 4.2rem) 0 4.5rem;
+      display: grid;
+      grid-template-columns: minmax(0, 47rem) 14.5rem;
+      gap: 3rem;
+      justify-content: center;
+      align-items: start;
+    }
+
+    article { min-width: 0; }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1.8rem;
+    }
+    .eyebrow {
+      margin: 0;
+      color: var(--accent);
+      font-size: 0.76rem;
+      font-weight: 760;
+      letter-spacing: 0.16em;
+    }
+    .back-link {
+      color: var(--muted);
+      font-size: 0.88rem;
+      text-decoration: none;
+    }
+    .back-link:hover { color: var(--accent); }
+
+    header.post-header {
+      padding-bottom: 1.8rem;
+      margin-bottom: 2.2rem;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 {
+      margin: 0 0 0.75rem;
+      font-size: clamp(2rem, 4.6vw, 3.1rem);
+      font-weight: 780;
+      letter-spacing: -0.04em;
+      line-height: 1.16;
+    }
+    .subtitle {
+      margin: 0 0 1.05rem;
+      color: var(--muted);
+      font-size: 1.08rem;
+      line-height: 1.65;
+    }
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem 1.2rem;
+      align-items: center;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+    .tag {
+      display: inline-block;
+      padding: 0.14rem 0.55rem;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.78rem;
+      font-weight: 650;
+    }
+
+    /* Mobile / compact TOC */
+    .toc-mobile {
+      display: none;
+      margin: 1.25rem 0 0;
+      border: 1px solid var(--border);
+      border-radius: 0.8rem;
+      background: var(--surface);
+      padding: 0.6rem 0.95rem;
+    }
+    .toc-mobile summary {
+      cursor: pointer;
+      font-weight: 680;
+      font-size: 0.9rem;
+      color: var(--text);
+    }
+    .toc-mobile ol {
+      margin: 0.6rem 0 0.3rem;
+      padding-left: 1.25rem;
+      font-size: 0.88rem;
+      line-height: 1.65;
+    }
+    .toc-mobile a { color: var(--muted); text-decoration: none; }
+    .toc-mobile a:hover { color: var(--accent); }
+
+    /* Desktop sticky TOC */
+    aside.toc {
+      position: sticky;
+      top: 2rem;
+      padding-left: 1rem;
+      border-left: 1px solid var(--border);
+      font-size: 0.84rem;
+      line-height: 1.55;
+    }
+    aside.toc h2 {
+      margin: 0 0 0.65rem;
+      font-size: 0.74rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+      border: 0;
+      padding: 0;
+    }
+    aside.toc ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 0.38rem;
+    }
+    aside.toc li.sub { padding-left: 0.8rem; font-size: 0.8rem; }
+    aside.toc a {
+      color: var(--muted);
+      text-decoration: none;
+      display: block;
+      transition: color 140ms ease;
+    }
+    aside.toc a:hover, aside.toc a.active { color: var(--accent); font-weight: 600; }
+
+    /* Prose typography */
+    h2 {
+      margin: 2.75rem 0 0.9rem;
+      padding-top: 0.35rem;
+      font-size: clamp(1.36rem, 2.6vw, 1.7rem);
+      font-weight: 740;
+      letter-spacing: -0.025em;
+      line-height: 1.35;
+    }
+    h3 {
+      margin: 2rem 0 0.65rem;
+      font-size: 1.12rem;
+      font-weight: 710;
+      line-height: 1.45;
+      color: var(--text);
+    }
+    p { margin: 0 0 1.05rem; }
+    ul, ol { margin: 0 0 1.15rem; padding-left: 1.4rem; }
+    li { margin-bottom: 0.65rem; }
+    li > p { margin: 0.4rem 0 0.55rem; }
+    li > p:last-child { margin-bottom: 0; }
+    strong { font-weight: 700; }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.85em;
+      padding: 0.12em 0.36em;
+      border-radius: 0.32rem;
+      background: var(--code-bg);
+    }
+
+    blockquote {
+      margin: 1.3rem 0;
+      padding: 0.9rem 1.15rem;
+      border-left: 3px solid var(--accent);
+      background: var(--surface);
+      border-radius: 0 0.65rem 0.65rem 0;
+      color: var(--text);
+    }
+    blockquote p:last-child { margin-bottom: 0; }
+
+    /* Math formatting (zero CDN dependency) */
+    .eq {
+      margin: 1.15rem 0 1.25rem;
+      padding: 0.85rem 1.15rem;
+      border: 1px solid var(--border);
+      border-radius: 0.7rem;
+      background: var(--surface);
+      overflow-x: auto;
+      text-align: center;
+      font-family: "STIX Two Math", "Cambria Math", "Times New Roman", Georgia, serif;
+      font-size: 1.08rem;
+      line-height: 1.75;
+    }
+    .eq.left { text-align: left; }
+    .math {
+      font-family: "STIX Two Math", "Cambria Math", "Times New Roman", Georgia, serif;
+      white-space: nowrap;
+    }
+    .eq i, .math i { font-style: italic; }
+    .eq sub, .eq sup, .math sub, .math sup {
+      font-size: 0.72em;
+      line-height: 0;
+      padding-right: 0.08em;
+    }
+    .eq .op, .math .op {
+      font-style: normal;
+      font-family: inherit;
+      font-weight: 400;
+      letter-spacing: 0.01em;
+    }
+    .frac {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      vertical-align: middle;
+      margin: 0 0.16em;
+      line-height: 1.2;
+      font-size: 0.92em;
+    }
+    .frac > span:first-child {
+      padding: 0 0.22em 0.12em;
+      border-bottom: 1px solid currentColor;
+    }
+    .frac > span:last-child { padding: 0.12em 0.22em 0; }
+    .eq-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, max-content));
+      gap: 0.35rem 2.2rem;
+      justify-content: center;
+      text-align: left;
+    }
+
+    /* Tables */
+    .table-wrap {
+      margin: 1.35rem 0 1.55rem;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 0.8rem;
+      background: var(--surface);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+      line-height: 1.58;
+      text-align: left;
+    }
+    th, td {
+      padding: 0.68rem 0.85rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    thead th {
+      background: var(--surface-soft);
+      font-weight: 700;
+      font-size: 0.84rem;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    tbody tr:last-child td, tbody tr:last-child th { border-bottom: 0; }
+    td:first-child { white-space: nowrap; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .pos { color: var(--teal); font-weight: 680; }
+    .neg { color: var(--amber); font-weight: 680; }
+
+    /* Figures & Interactive Labs */
+    figure.card {
+      margin: 1.6rem 0 1.8rem;
+      padding: 1.25rem 1.35rem;
+      border: 1px solid var(--border);
+      border-radius: 0.95rem;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.4rem 1rem;
+      margin-bottom: 0.95rem;
+    }
+    .card-title {
+      font-size: 0.98rem;
+      font-weight: 720;
+      color: var(--text);
+    }
+    .card-kicker {
+      font-size: 0.75rem;
+      font-weight: 730;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      text-transform: uppercase;
+      margin-right: 0.5rem;
+    }
+    figcaption {
+      margin-top: 0.95rem;
+      padding-top: 0.7rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.83rem;
+      line-height: 1.6;
+    }
+
+    /* Figure 1: Model Loop Architecture Bars */
+    .arch-list { display: grid; gap: 0.85rem; }
+    .arch-row {
+      display: grid;
+      grid-template-columns: 9.2rem minmax(0, 1fr) 6.6rem;
+      gap: 0.75rem;
+      align-items: center;
+    }
+    .arch-name { font-size: 0.86rem; font-weight: 680; line-height: 1.3; }
+    .arch-name small { display: block; font-weight: 400; color: var(--muted); font-size: 0.76rem; }
+    .arch-track {
+      display: flex;
+      gap: 3px;
+      height: 2rem;
+      align-items: stretch;
+    }
+    .seg {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 0.35rem;
+      font-size: 0.74rem;
+      font-weight: 650;
+      white-space: nowrap;
+      overflow: hidden;
+      padding: 0 0.25rem;
+    }
+    .seg.single {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .seg.loop {
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+    }
+    .arch-stat {
+      text-align: right;
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.9rem;
+      margin-top: 0.85rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 0.38rem; }
+    .swatch {
+      width: 0.85rem;
+      height: 0.85rem;
+      border-radius: 0.22rem;
+      display: inline-block;
+    }
+    .swatch.single { background: var(--surface-soft); border: 1px solid var(--border); }
+    .swatch.loop { background: var(--accent-soft); border: 1px solid var(--accent-border); }
+
+    /* Figure 2: Loop Compute Calculator */
+    .calc-controls {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem 1.4rem;
+      margin-bottom: 1.05rem;
+    }
+    .control-box label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85rem;
+      font-weight: 620;
+      margin-bottom: 0.4rem;
+    }
+    .control-box output {
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-weight: 700;
+    }
+    .control-box input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .seg-pills {
+      display: flex;
+      gap: 0.35rem;
+      flex-wrap: wrap;
+    }
+    .seg-btn {
+      flex: 1 1 auto;
+      padding: 0.34rem 0.55rem;
+      border-radius: 0.45rem;
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .seg-btn:hover { color: var(--text); border-color: var(--accent-border); }
+    .seg-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent-border);
+    }
+    .roof-svg {
+      display: block;
+      width: 100%;
+      max-width: 39rem;
+      height: auto;
+      margin: 0.25rem auto 0.9rem;
+    }
+    .roof-svg text {
+      font-family: var(--font-sans);
+      font-size: 11px;
+      fill: var(--text);
+    }
+    .roof-svg .muted-lbl { fill: var(--muted); font-size: 10px; }
+    .roof-svg .hi-lbl { fill: var(--teal); font-weight: 650; }
+    .roof-svg .warn-lbl { fill: var(--amber); font-weight: 650; }
+    .roof-svg .axis-lbl { fill: var(--accent); font-weight: 650; }
+    .calc-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.7rem;
+      margin-bottom: 0.9rem;
+    }
+    .metric-pill {
+      padding: 0.68rem 0.8rem;
+      border-radius: 0.65rem;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+    }
+    .metric-pill .k { display: block; font-size: 0.75rem; color: var(--muted); }
+    .metric-pill .v {
+      display: block;
+      margin-top: 0.12rem;
+      font-size: 1.18rem;
+      font-weight: 760;
+      font-variant-numeric: tabular-nums;
+    }
+    .bar-compare { display: grid; gap: 0.45rem; }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 5.5rem minmax(0, 1fr) 3.8rem;
+      gap: 0.6rem;
+      align-items: center;
+      font-size: 0.82rem;
+    }
+    .bar-bg {
+      height: 0.72rem;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 160ms ease, background-color 160ms ease;
+    }
+    .bar-fill.base { background: var(--muted); opacity: 0.55; }
+    .bar-fill.loop-up { background: var(--amber); }
+    .bar-fill.loop-down { background: var(--teal); }
+
+    /* Figure 3: Loop Behind Gain Bars */
+    .lb-bars { display: grid; gap: 0.72rem; }
+    .lb-row {
+      display: grid;
+      grid-template-columns: 16.5rem minmax(0, 1fr) 3.4rem;
+      gap: 0.75rem;
+      align-items: center;
+      font-size: 0.86rem;
+    }
+    .lb-track {
+      height: 1.35rem;
+      border-radius: 0.4rem;
+      background: var(--surface-soft);
+      overflow: hidden;
+    }
+    .lb-fill {
+      height: 100%;
+      border-radius: 0.4rem;
+    }
+    .lb-fill.primary { background: var(--accent); }
+    .lb-fill.teal { background: var(--teal); }
+    .lb-fill.muted { background: var(--muted); opacity: 0.5; }
+    .lb-val {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-weight: 720;
+      font-size: 0.88rem;
+    }
+
+    /* Figure 4: CSS-only Radio Tabs for Architecture Flow SVG */
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    .tab-group fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+    .tab-label {
+      display: inline-block;
+      margin: 0 0.4rem 0.85rem 0;
+      padding: 0.36rem 0.78rem;
+      border: 1px solid var(--border);
+      border-radius: 0.55rem;
+      background: var(--surface-soft);
+      color: var(--muted);
+      font-size: 0.85rem;
+      font-weight: 620;
+      cursor: pointer;
+      transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+    }
+    .tab-label:hover { border-color: var(--accent-border); color: var(--text); }
+    .tab-radio:checked + .tab-label {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .tab-radio:focus-visible + .tab-label {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .tab-panel { display: none; }
+    #arch-ouro:checked ~ .tab-panels > #panel-arch-ouro,
+    #arch-glm:checked ~ .tab-panels > #panel-arch-glm,
+    #arch-inkling:checked ~ .tab-panels > #panel-arch-inkling,
+    #arch-dory:checked ~ .tab-panels > #panel-arch-dory { display: block; }
+
+    .img-frame {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 0.65rem;
+      padding: 0.55rem;
+      overflow: hidden;
+    }
+    .img-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 0.35rem;
+    }
+
+    .two-col-svg {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 1rem;
+      align-items: stretch;
+    }
+    .svg-box {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 0.7rem;
+      padding: 0.75rem 0.85rem 0.6rem;
+    }
+    .svg-box-title {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--text);
+      margin: 0 0 0.45rem;
+    }
+    .arch-detail-wrap {
+      margin-top: 1.15rem;
+      padding-top: 1rem;
+      border-top: 1px dashed var(--border);
+    }
+    .arch-detail-head {
+      font-size: 0.84rem;
+      font-weight: 680;
+      color: var(--muted);
+      margin: 0 0 0.65rem;
+    }
+
+    .flow-svg {
+      display: block;
+      width: 100%;
+      max-width: 36rem;
+      height: auto;
+      margin: 0.2rem auto 0.75rem;
+    }
+    .flow-svg text { font-family: var(--font-sans); fill: var(--text); font-size: 12px; }
+    .flow-svg .axis-lbl { font-weight: 700; fill: var(--accent); font-size: 12px; }
+    .flow-svg .muted-lbl { fill: var(--muted); font-size: 11px; }
+    .flow-svg .hi-lbl { fill: var(--teal); font-weight: 700; font-size: 11.5px; }
+    .flow-svg .warn-lbl { fill: var(--amber); font-weight: 700; font-size: 11.5px; }
+    .flow-svg .box { fill: var(--surface-soft); stroke: var(--border); stroke-width: 1.2; }
+    .flow-svg .box-hi { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+    .flow-svg .box-teal { fill: var(--teal-soft); stroke: var(--teal); stroke-width: 1.4; }
+    .flow-svg .box-amber { fill: var(--amber-soft); stroke: var(--amber); stroke-width: 1.4; }
+    .flow-svg .box-skip { fill: transparent; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: 0.7; }
+    .flow-svg .grid-line { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 3; }
+    .flow-svg .axis-line { stroke: var(--muted); stroke-width: 1.1; opacity: 0.7; }
+    .panel-note {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--text);
+      line-height: 1.65;
+    }
+
+    /* Callout / Summary box */
+    .callout {
+      margin: 1.5rem 0;
+      padding: 1rem 1.2rem;
+      border: 1px solid var(--accent-border);
+      border-radius: 0.85rem;
+      background: var(--accent-soft);
+    }
+    .callout-title {
+      margin: 0 0 0.45rem;
+      font-size: 0.92rem;
+      font-weight: 740;
+      color: var(--accent);
+    }
+    .callout ol, .callout ul { margin-bottom: 0; }
+
+    /* References */
+    .refs-grid {
+      display: grid;
+      gap: 0.5rem;
+      font-size: 0.89rem;
+      line-height: 1.65;
+    }
+    .refs-group-title {
+      margin: 1.2rem 0 0.4rem;
+      font-size: 0.84rem;
+      font-weight: 720;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+
+    footer.post-footer {
+      margin-top: 3.2rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+      color: var(--muted);
+      font-size: 0.84rem;
+    }
+    footer.post-footer a { color: var(--muted); text-decoration: none; }
+    footer.post-footer a:hover { color: var(--accent); }
+
+    @media (max-width: 64rem) {
+      .page-grid {
+        grid-template-columns: minmax(0, 47rem);
+        gap: 0;
+      }
+      aside.toc { display: none; }
+      .toc-mobile { display: block; }
+    }
+
+    @media (max-width: 42rem) {
+      .arch-row { grid-template-columns: 1fr; gap: 0.3rem; }
+      .arch-stat { text-align: left; }
+      .calc-controls, .calc-metrics, .two-col-svg { grid-template-columns: 1fr; }
+      .lb-row { grid-template-columns: 1fr; gap: 0.25rem; }
+      .lb-val { text-align: left; }
+      .eq-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page-grid" id="top">
+    <article>
+      <div class="topbar">
+        <p class="eyebrow">LASTPRISMER / 架构笔记</p>
+        <a class="back-link" href="../">← 返回博客</a>
+      </div>
+
+      <header class="post-header">
+        <h1>计算、存储与通信之间的交换</h1>
+        <p class="subtitle">从 Loop Transformer 重新走红，看现代大模型架构如何拆解标准 Transformer 的绑定关系</p>
+        <div class="meta-row">
+          <span>Lastprismer</span>
+          <span>·</span>
+          <span>作者 Neon / 技术支持 Astra + Sol</span>
+          <span>·</span>
+          <time datetime="2026-11-27">2026 年 11 月 27 日</time>
+          <span class="tag">LLM Architecture</span>
+          <span class="tag">Systems &amp; Infra</span>
+        </div>
+
+        <details class="toc-mobile">
+          <summary>文章目录</summary>
+          <ol>
+            <li><a href="#three-loops">先拆开三种 Loop：为什么 GLM-5.4 会“雷霆大思考”？</a></li>
+            <li><a href="#loop-transformer">Loop Transformer：同一组权重跑多遍，到底卡在哪？</a></li>
+            <li><a href="#unified-graph">视野拉开：现代架构都在拆解同一套绑定关系</a></li>
+            <li><a href="#infra-boundary">底层统一：为什么 Infra 与架构的边界正在消失？</a></li>
+            <li><a href="#three-questions">看新架构的三笔账</a></li>
+            <li><a href="#references">参考资料</a></li>
+          </ol>
+        </details>
+      </header>
+
+      <blockquote><p><strong>叠甲</strong>：我只是个做 post-train / OCR / multimodal reasoning、在小模型上刷 SOTA 的小卡拉米，对大基模架构和底层 Infra 实属一知半解。这篇笔记是在和 AI 的交互式双向指挥下写完的（作者 Neon / 技术支持 Astra + Sol），边学边核对，如有疏漏欢迎指正。</p></blockquote>
+
+      <p>2026 年 11 月下旬，Loop Transformer 突然成了最热闹的架构话题：Thinking Machines Lab 放出开源多模态循环模型 <strong>Inkling 2 Mini</strong>，智谱紧跟着把 750B 级别的旗舰 <strong>GLM-5.4</strong> 改造成 Loop 架构，社区里早已传出 GPT-6 Astra 同样走循环路线的消息。</p>
+      <p>我本来是冲着从零开始学一遍 Loop Transformer 去的，顺便搞明白一个非常直观的体感矛盾：Loop Transformer 的卖点之一是把一部分计算放进隐空间、压缩显式 CoT 长度，为什么实际拿 GLM-5.4 跑 Coding Agent 却经常撞上让人头疼的“雷霆大思考”？连官方博客自己都管这叫 <em>marathon thinking</em>。</p>
+      <p>结果顺着 Ouro、GLM-5.4、Inkling 2 Mini、Dory 4B 一路看下来，再拿它们和这半年刷屏的 <strong>Attention Residuals、mHC、Recycler、YOCO / DeepSeek-V4.1、Engram</strong>，再加上经典的 <strong>MoE</strong> 摆在一起，突然觉得这几条线指向的是同一个更本质的趋势。起初我以为它们都在做“复用”或者“省算力”，但挨个套一遍就露馅了：Loop 偏偏把同一组层多算几遍，AttnRes 和 Recycler 反而增加了访存与状态传递，DeepSeek-V4.1 甚至在部署时主动丢掉一部分 KV Cache、宁可用时重算。</p>
+      <p>但把这些看似矛盾的设计放进同一张计算图里，它们的共同点其实非常清楚：<strong>标准 Transformer 把参数容量、计算深度、中间状态存储和信息传递强行绑在了一起；现代架构正在把这四笔账逐一拆开，在计算、存储与通信之间重新做交换。</strong></p>
+
+      <h2 id="three-loops">一、先拆开三种 Loop：为什么 GLM-5.4 会“雷霆大思考”？</h2>
+      <p>回到最开始那个体感问题。聊 Loop 之前，必须先把日常混在一起的三种循环拆开：</p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Loop 类型</th>
+              <th>位置</th>
+              <th>表现</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Latent Loop</strong></td>
+              <td>单次 forward 内部（共享层重复执行）</td>
+              <td>每个 token 在隐空间里走多深</td>
+            </tr>
+            <tr>
+              <td><strong>Reasoning Loop</strong></td>
+              <td>生成出来的显式 CoT 文本</td>
+              <td>模型做多少轮反思、验算与自我修正</td>
+            </tr>
+            <tr>
+              <td><strong>Agent Loop</strong></td>
+              <td>Harness 与外部环境之间</td>
+              <td>调多少次工具、拿多少轮环境反馈</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>GLM-5.4 在架构上改的是第一种（Latent Loop），官方博客承认的 <em>marathon thinking</em> 落在第二种（Reasoning Loop），而 Coding Agent 用起来卡顿、耗额度，其实是<strong>三种叠乘</strong>出来的体感：第一种把单步执行层数从 78 拉到 106，直接拉高了首字延迟（TTFT）、拉低了生成吞吐（TPS）；第二种把单轮思考拉得极长；第三种再把这笔延迟乘上多花的几十轮工具调用。</p>
+      <p><strong>Latent Loop 并不必然导致过度思考，但它也不会自动治好过度思考。</strong> 有点让人啼笑皆非的是，智谱官方推送里明明拿 30B 受控消融大力宣传 Loop 架构能压短 CoT 长度，真拿线上 750B 成品跑起任务来，体感却完全反了过来：架构层好不容易省下的那点长度，到了训练和默认配置里又加倍吐回去了。</p>
+      <p>追到底层，上面拆出的三种 Loop 本质上是<strong>推理期算力消耗的三个独立维度</strong>；后训练的 RL 策略与对外暴露的 <code>effort</code>（思考预算）档位，理论上完全可以对这三者分别“动刀”，只是今天的工程落地进度很不均衡：</p>
+      <ol>
+        <li><strong>Reasoning Loop（显式 CoT 长度）：当前 RL 长度惩罚与 <code>effort</code> 的主力抓手。</strong> 
+          <p>在只盯最终正确率、对时间与 token 成本惩罚不足的 RL 里，多检查一遍偶尔能救回错误、拿到更高 reward，策略就会滑向极度保守。对榜单而言，不计代价的 98% 胜过 95%；对真实开发而言，15 分钟交付的 95% 往往远胜于 90 分钟才收尾的 98%。</p>
+          <p>这也是当下愈演愈烈的 <em>bench maxxing</em> 最让人难绷的地方：评测只算最终 pass@1、不算实际耗时和交互成本；结果很多本来人看一眼报错、十秒就能敲定的编码迭代，硬生生变成了模型独自闷头狂想几十分钟。这种刷出来的分数，对真实工程开发到底有多少正收益，很值得打个问号。</p>
+
+          <figure class="card">
+            <div class="card-head">
+              <div class="card-title"><span class="card-kicker">Fig 1</span>DeepSWE v1.1 通过率（Pass@1）与每任务平均费用</div>
+            </div>
+            <div class="img-frame">
+              <img src="./assets/v4.1_261017_perf_cost_cn.png" alt="DeepSWE v1.1 通过率与每任务平均费用对比曲线" loading="lazy">
+            </div>
+            <figcaption>经典老图。图源：<a href="https://api-docs.deepseek.com/zh-cn/news/news261017/">DeepSeek 1017 官方新闻</a>。横轴为每任务平均费用（对数刻度）。往 <code>xhigh / max</code> 拉高思考档位时，不少模型费用暴涨数倍甚至破百元，通过率曲线却近乎躺平甚至回落；而后续 <a href="https://unlap.ai/maxxbench/research/why-maxxbench/">MaxxBench</a> 将 DeepSWE 的 89 道题微调了需求或起始代码，原先在 74% 附近齐平的六个配置瞬间拉开 23 个百分点差距，不少失败轨迹里模型看懂了新要求，仍按猜出来的旧测试写代码。</figcaption>
+          </figure>
+
+          <p>正面解法其实已经明确：在 RL 里显式加入<strong>按 <code>effort</code> 档位分级的长度惩罚</strong>，把“什么时候停下来”训进策略。例如 <a href="https://arxiv.org/html/2609.19969v1#S5.SS1.SSS4">DeepSeek-V4.1-Flash 技术报告（§5.1.4）</a> 在系统提示词中注入 1–100 的标量 <code>Reasoning Effort</code>，训练时对思考 token 数做带封顶的线性扣分，而惩罚系数随 effort 提高呈指数衰减：低档位惩罚重、倒逼收敛，高档位大幅放松约束、换取极限探索。公有 API 暴露的 <code>low / high / max</code> 档位，对应的正是 50、75 和 100。</p>
+            
+          <p>但也正因如此，一旦产品把默认档位直接顶在 <code>Max</code>，用户体感上就一头撞进了 <em>marathon thinking</em>。<a href="https://zcode.z.ai/en/docs/qa">ZCode 官方 FAQ</a> 就明确写着 GLM-5.4 提供 <code>Low / High / Max</code> 三档且默认 <code>Max</code>，还专门写了条 FAQ 教用户觉得太慢、额度掉太快怎么办；而 DeepSeek-V4.1-Flash 报告 §5.3.2 自己也测出，60–80 档不到一半 token 就拿回绝大部分准确率，最后拉到 100 档会把 Agent 轨迹拉长 1.6–1.8× 却几乎只换来边际增益。</p>
+          <p>（不过对于没有人类积极反馈的纯“许愿式编程”甚至“许愿式科研”，雷霆大思考是否有帮助，我们仍然需要大 bench 来评估……吗？）</p>
+        </li>
+        <li><strong>Agent Loop（多轮 Rollout 行为与交互轮数）：RL 与 <code>effort</code> 已经开始伸手到这里。</strong>
+          <p>到了长程 Agent 场景，RL 对轨迹的塑造早就不再局限于“单步 CoT 写多长”，而是直接改变 rollout 时的探索广度、验证习惯与总交互轮数。</p>
+          <p>头部厂商官方材料都把这件事写得很明白：<a href="https://platform.claude.com/docs/en/build-with-claude/effort">Anthropic 官方 Effort 文档</a> 指出，<code>effort</code> 作用于响应里的所有输出 token，涵盖文本、thinking，以及 <strong>tool calls 与函数参数</strong>。调低 effort 会把操作合并成更少、更精简的工具调用，哪怕不开 thinking 也生效；调高则会展开更深的多步探索。DeepSeek-V4.1-Flash 报告同样明确写到，这套 effort 条件长度惩罚同时用于单轮推理与多轮 Agentic RL，直接支配长程任务跨轮次的探索与验证总量。</p>
+          <p>但痛点也很明显：今天的 <code>effort</code> 仍是<strong>请求级或会话级的粗旋钮</strong>，做不到按单步 action 的难度细粒度分配。判断下一步重构方案值得深想，可决定敲一条 <code>cat README.md</code> 时，模型照样可能按全局高档位写上一大段 Hmm Wait 戏。</p>
+        </li>
+        <li><strong>Latent Loop（单 token 内部循环深度 / 每 token FLOPs）：Loop 架构打开的远期第三旋钮。</strong>
+          <p>前两个维度都在改变“输出多少 token”或“交互多少轮”。引入 Loop 之后，连<strong>每个 token 自己消耗多少 FLOPs</strong> 都可以不再是出厂写死的常数。往远期看，未来完全可能出现第三层预算控制：调高 <code>effort</code> 时，不再只是让模型多吐字或多调工具，而是直接给困难请求或关键推理 token 分配更多内部循环轮数。</p>
+          <p>研究界已经有两条探路方向：一是按请求调全局深度，如 <a href="https://arxiv.org/abs/2502.05171">Huginn 3.5B</a>、Dory 4B 和 Inkling <code>varloop</code> 研究版；二是按 token 动态路由或早退，如 Ouro 门控与 <a href="https://arxiv.org/abs/2507.10524">Mixture-of-Recursions（MoR）</a>。不过回到 2026 年底的现实，主流旗舰生产模型还没把 <code>effort</code> 接到这一层。在 GLM-5.4 里调低 effort，压的只是前两层，底层固定两遍的循环照跑不误。</p>
+        </li>
+      </ol>
+      <p>理想状态下，推理期策略应当把这三笔预算打通联合调度：</p>
+      <div class="eq"><i>&pi;</i>(<i>a</i><sub><i>t</i></sub>, <i>k</i><sub><i>t</i></sub>, <i>b</i><sub><i>t</i></sub> &mid; <i>h</i><sub><i>t</i></sub>)</div>
+      <p>其中 <span class="math"><i>a</i><sub><i>t</i></sub></span> 是这一步的动作与工具交互（Agent Loop），<span class="math"><i>b</i><sub><i>t</i></sub></span> 是分配给当前步的显式思考预算（Reasoning Loop），<span class="math"><i>k</i><sub><i>t</i></sub></span> 则是单 token 的隐式循环轮数（Latent Loop）。目前公开可见的生产系统刚把前两项接上粗粒度旋钮，第三项才刚打开架构接口。先把“显式与多轮停不下来”和“隐式多算几遍”彻底剥离之后，我们才能看清 Loop Transformer 本身到底在做一笔怎样的账。</p>
+
+      <h2 id="loop-transformer">二、Loop Transformer：同一组权重跑多遍，到底卡在哪？</h2>
+      <p>普通 Transformer 的 <span class="math"><i>L</i></span> 层是依次调用 <span class="math"><i>L</i></span> 套独立参数：</p>
+      <div class="eq"><i>h</i><sub><i>L</i></sub> = <i>f</i><sub><i>L</i></sub> &compfn; <i>f</i><sub><i>L</i>&minus;1</sub> &compfn; &hellip; &compfn; <i>f</i><sub>1</sub>(<i>x</i>)</div>
+      <p>Looped Transformer 则把核心层块抽成一个共享函数 <span class="math"><i>F</i><sub>&theta;</sub></span>，前后配可选的 Prelude <span class="math"><i>P</i></span> 与 Coda <span class="math"><i>C</i></span>，让状态沿深度反复迭代：</p>
+      <div class="eq"><i>h</i><sub>0</sub> = <i>P</i>(<i>x</i>), &emsp; <i>h</i><sub><i>k</i>+1</sub> = <i>F</i><sub>&theta;</sub>(<i>h</i><sub><i>k</i></sub>), &emsp; <i>y</i> = <i>C</i>(<i>h</i><sub><i>K</i></sub>)</div>
+
+      <p>把 <code>C(B(A(x)))</code> 换成 <code>F(F(F(x)))</code>，一个常被问到的问题是：同一套权重刚算过，再送进去一遍还能算出什么？核心在于：<strong>复用的是变换规则（权重），不是计算结果（激活）。</strong> 第二遍送进 <span class="math"><i>F</i><sub>&theta;</sub></span> 的是已经更新过的 <span class="math"><i>h</i><sub>1</sub></span>，就像牛顿法求平方根 <span class="math"><i>x</i><sub><i>k</i>+1</sub> = (<i>x</i><sub><i>k</i></sub> + <i>a</i>/<i>x</i><sub><i>k</i></sub>)/2</span>，规则纹丝不动，每次把上一步估计值喂回去，结果仍会继续收敛。</p>
+
+      <p>从这个视角看，大模型现在有三条相对独立的 scaling 轴。其中后两者同属 <strong>Test-time Scaling</strong>，只是把多花的计算分别放进了显式 token 和隐式深度：</p>
+      <ul>
+        <li><strong>Parameter Scaling</strong>：加独立参数，扩张知识容量与函数多样性；</li>
+        <li><strong>Explicit Test-time Scaling（显式 CoT 扩展）</strong>：加输出 token，把中间结果写进上下文，靠自回归推进计算；</li>
+        <li><strong>Latent / Loop Scaling（隐式循环扩展）</strong>：加单 token 内部循环深度，在不吐字的前提下增加串行计算步数。</li>
+      </ul>
+
+      <p>字节的 <a href="https://arxiv.org/abs/2510.25741">Ouro（2025.10）</a> 给过一组非常干净的证据。在同模型 5-shot MMLU 对照（表 10）里，同一套 Ouro-1.4B 基础权重跑 1、2、3、4 遍，分数依次是 <strong>41.21 → 60.43 → 66.71 → 67.45</strong>；强行外推到 8 遍，分数反而掉回 <strong>64.49</strong>。</p>
+      <p>更有意思的是他们的合成对照实验（图 6、7）：同参数规模下，增加循环次数对 <strong>Knowledge Capacity</strong>（死记虚构人物事实）几乎没帮助，但对 <strong>Knowledge Manipulation</strong>（基于已知事实做多跳推理）提升极大。参数管“记了多少”，循环管“能把已知线索推多深”。</p>
+
+      <figure class="card">
+        <div class="card-head">
+          <div class="card-title"><span class="card-kicker">Fig 2</span>Ouro-1.4B：循环次数对能力的影响与边界</div>
+        </div>
+        <div class="two-col-svg">
+          <div class="svg-box">
+            <p class="svg-box-title">5-shot MMLU 实测（同权重改循环轮数）</p>
+            <svg class="flow-svg" viewBox="0 0 320 185" role="img" aria-label="Ouro-1.4B MMLU 随循环次数变化曲线：1轮41.21、2轮60.43、3轮66.71、4轮67.45、8轮回落至64.49">
+              <line x1="38" y1="26" x2="300" y2="26" class="grid-line"/>
+              <line x1="38" y1="68" x2="300" y2="68" class="grid-line"/>
+              <line x1="38" y1="110" x2="300" y2="110" class="grid-line"/>
+              <line x1="38" y1="152" x2="300" y2="152" class="axis-line"/>
+              <line x1="38" y1="20" x2="38" y2="152" class="axis-line"/>
+
+              <text x="32" y="30" text-anchor="end" class="muted-lbl">70</text>
+              <text x="32" y="72" text-anchor="end" class="muted-lbl">55</text>
+              <text x="32" y="114" text-anchor="end" class="muted-lbl">40</text>
+
+              <!-- 4-loop training zone highlight (proportional x = 58 + (k-1)*32) -->
+              <rect x="46" y="20" width="118" height="132" fill="var(--accent-soft)" opacity="0.45" rx="4"/>
+              <text x="105" y="144" text-anchor="middle" class="muted-lbl">最终配置 1–4 遍</text>
+
+              <!-- Exact coordinate map: y = 222 - 2.8 * score (70->26, 55->68, 40->110, 25->152) -->
+              <!-- k=1: 41.21 -> (58, 106.6) -->
+              <!-- k=2: 60.43 -> (90, 52.8) -->
+              <!-- k=3: 66.71 -> (122, 35.2) -->
+              <!-- k=4: 67.45 -> (154, 33.1) -->
+              <!-- k=8: 64.49 -> (282, 41.4) -->
+              <polyline points="58,106.6 90,52.8 122,35.2 154,33.1" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
+              <line x1="154" y1="33.1" x2="282" y2="41.4" stroke="var(--amber)" stroke-width="2.2" stroke-dasharray="5 3"/>
+
+              <circle cx="58" cy="106.6" r="4" fill="var(--accent)"/>
+              <text x="64" y="97" text-anchor="middle" class="axis-lbl">41.21</text>
+
+              <circle cx="90" cy="52.8" r="4" fill="var(--accent)"/>
+              <text x="76" y="45" text-anchor="middle" class="axis-lbl">60.43</text>
+
+              <circle cx="122" cy="35.2" r="4" fill="var(--accent)"/>
+              <text x="115" y="23" text-anchor="middle" class="axis-lbl">66.71</text>
+
+              <circle cx="154" cy="33.1" r="4.5" fill="var(--accent)"/>
+              <text x="166" y="23" text-anchor="middle" class="axis-lbl">67.45</text>
+
+              <circle cx="282" cy="41.4" r="4.5" fill="var(--amber)"/>
+              <text x="280" y="31" text-anchor="middle" class="warn-lbl">64.49</text>
+              <text x="278" y="58" text-anchor="middle" class="muted-lbl">外推回落</text>
+
+              <text x="58" y="169" text-anchor="middle" class="muted-lbl">1 遍</text>
+              <text x="90" y="169" text-anchor="middle" class="muted-lbl">2 遍</text>
+              <text x="122" y="169" text-anchor="middle" class="muted-lbl">3 遍</text>
+              <text x="154" y="169" text-anchor="middle" class="muted-lbl">4 遍</text>
+              <text x="282" y="169" text-anchor="middle" class="muted-lbl">8 遍</text>
+            </svg>
+          </div>
+
+          <div class="svg-box">
+            <p class="svg-box-title">合成实验定性结论（等参数分别训练）</p>
+            <svg class="flow-svg" viewBox="0 0 280 185" role="img" aria-label="合成实验定性对比：Knowledge Manipulation 随循环陡升，Knowledge Capacity 基本持平">
+              <line x1="34" y1="32" x2="262" y2="32" class="grid-line"/>
+              <line x1="34" y1="84" x2="262" y2="84" class="grid-line"/>
+              <line x1="34" y1="146" x2="262" y2="146" class="axis-line"/>
+              <line x1="34" y1="20" x2="34" y2="146" class="axis-line"/>
+
+              <!-- Knowledge Manipulation (steep rise) -->
+              <path d="M52,126 C105,112 155,58 244,34" fill="none" stroke="var(--teal)" stroke-width="2.8"/>
+              <circle cx="52" cy="126" r="3.5" fill="var(--teal)"/>
+              <circle cx="244" cy="34" r="4" fill="var(--teal)"/>
+              <text x="116" y="34" text-anchor="middle" class="hi-lbl">Knowledge Manipulation</text>
+              <text x="116" y="48" text-anchor="middle" class="muted-lbl">多跳组合推理显著提升</text>
+
+              <!-- Knowledge Capacity (flat) -->
+              <path d="M52,114 C115,111 180,108 244,105" fill="none" stroke="#7a8594" stroke-width="2.2" stroke-dasharray="5 3"/>
+              <circle cx="52" cy="114" r="3.5" fill="#7a8594"/>
+              <circle cx="244" cy="105" r="3.5" fill="#7a8594"/>
+              <text x="176" y="124" text-anchor="middle" style="font-size:11px;font-weight:650;fill:var(--muted)">Knowledge Capacity</text>
+              <text x="176" y="138" text-anchor="middle" class="muted-lbl">纯事实记忆近乎持平</text>
+
+              <text x="52" y="164" text-anchor="middle" class="muted-lbl">1 遍</text>
+              <text x="148" y="164" text-anchor="middle" class="muted-lbl">循环次数 &rarr;</text>
+              <text x="244" y="164" text-anchor="middle" class="muted-lbl">4 遍</text>
+            </svg>
+          </div>
+        </div>
+        <figcaption>左图数据取自 Ouro 原论文表 10（Ouro-1.4B 基础权重）；右图为原论文合成实验（图 6–7）的定性示意：循环能显著增强对已有信息的组合推理，但不能凭空变出参数里没记过的冷门事实。</figcaption>
+      </figure>
+
+      <p>不过，想把这么简单的公式跑进万亿 token 预训练和百万上下文线上推理，真正在工程上卡脖子的有四道关。</p>
+
+      <h3 id="how-to-loop">2.1 How to loop：残差不炸，以及状态怎么喂回去</h3>
+      <p>拿现成普通 Transformer 直接把中间几层 <code>for _ in range(3)</code> 跑三遍，往往会直接崩掉。原因很直接：在独立层网络里，初始化时各层的残差增量 <span class="math">&Delta;<i>h</i><sub><i>l</i></sub> = <i>F</i><sub><i>l</i></sub>(<i>h</i><sub><i>l</i></sub>)</span> 近似不相关，不加缩放时累积范数按 <span class="math">&radic;<i>L</i></span> 增长。因此 <a href="https://arxiv.org/abs/2310.02244">Depth-&mu;P</a>（亦见 <a href="https://arxiv.org/abs/2309.16620">Bordelon et al.</a>）用 <span class="math">1/&radic;<i>L</i></span> 缩放残差分支，把总范数压回与深度无关的常数 <span class="math">&Theta;(1)</span>。</p>
+      <p>但在共享权重的循环网络里，跨循环的残差增量保持正相关。<span class="math"><i>L</i></span> 层循环 <span class="math"><i>N</i></span> 遍不加缩放时，累积范数会按 <span class="math"><i>N</i>&radic;<i>L</i></span> <strong>线性爆炸</strong>；即便把它当成 <span class="math"><i>NL</i></span> 层独立网络错套 <span class="math">1/&radic;(<i>NL</i>)</span>，累积范数依然会按 <span class="math">&radic;<i>N</i></span> 漂移。</p>
+
+      <figure class="card">
+        <div class="card-head">
+          <div class="card-title"><span class="card-kicker">Fig 3</span>循环网络的不同残差缩放：为什么照搬 Depth-&mu;P 仍会漂移（概念示意）</div>
+        </div>
+        <svg class="flow-svg" viewBox="0 0 560 205" role="img" aria-label="相对各自 N=1 的残差累积范数对比：未缩放共享循环呈 N 倍线性爆炸，错套 1/sqrt(NL) 仍按 sqrt(N) 漂移，Loop-muP 通过 1/(N*sqrt(L)) 与独立层 Depth-muP 共同稳在常数 Theta(1) 区间">
+          <line x1="48" y1="34" x2="345" y2="34" class="grid-line"/>
+          <line x1="48" y1="84" x2="345" y2="84" class="grid-line"/>
+          <line x1="48" y1="134" x2="345" y2="134" class="grid-line"/>
+          <line x1="48" y1="170" x2="345" y2="170" class="axis-line"/>
+          <line x1="48" y1="22" x2="48" y2="170" class="axis-line"/>
+
+          <text x="16" y="96" text-anchor="middle" class="muted-lbl" transform="rotate(-90 16 96)">相对各自 N=1 的累积范数</text>
+          <text x="196" y="192" text-anchor="middle" class="muted-lbl">循环轮数 N（固定物理层数 L）&rarr;</text>
+
+          <!-- Healthy Theta(1) band -->
+          <rect x="49" y="116" width="296" height="44" fill="var(--teal-soft)" opacity="0.5" rx="3"/>
+
+          <!-- Naive shared loop: linear explosion ~ N*sqrt(L) -->
+          <path d="M56,144 L335,28" fill="none" stroke="var(--amber)" stroke-width="2.6"/>
+          <circle cx="335" cy="28" r="4" fill="var(--amber)"/>
+          <text x="352" y="27" class="warn-lbl">未缩放循环（&propto; N&radic;L）</text>
+          <text x="352" y="42" class="muted-lbl">跨轮增量正相关，线性爆炸</text>
+
+          <!-- Misapplied Depth-muP 1/sqrt(NL): still drifts as sqrt(N) -->
+          <path d="M56,144 C120,118 215,94 335,80" fill="none" stroke="#7a8594" stroke-width="2.2" stroke-dasharray="5 3"/>
+          <circle cx="335" cy="80" r="3.5" fill="#7a8594"/>
+          <text x="352" y="79" style="font-weight:650;fill:var(--text)">错套 Depth-&mu;P（1/&radic;NL）</text>
+          <text x="352" y="94" class="muted-lbl">仍按 &radic;N 漂移，超参难迁移</text>
+
+          <!-- Loop-muP 1/(N*sqrt(L)) & Untied Depth-muP (N=1): both stabilized at Theta(1) -->
+          <path d="M56,144 C125,138 225,135 335,134" fill="none" stroke="var(--teal)" stroke-width="2.6"/>
+          <circle cx="335" cy="134" r="4" fill="var(--teal)"/>
+          <text x="352" y="131" class="hi-lbl">Loop-&mu;P（1 / N&radic;L）</text>
+          <text x="352" y="146" class="muted-lbl">与独立层 Depth-&mu;P (N=1)</text>
+          <text x="352" y="160" class="muted-lbl">共同稳在 &Theta;(1) 区间</text>
+        </svg>
+        <figcaption>概念示意（非特定 checkpoint 激活实测）。Depth-&mu;P 在无循环独立层（N=1）下已用 1/&radic;L 把残差范数压到 &Theta;(1)；引入共享循环后，若误按 NL 个独立层缩放 1/&radic;(NL)，累积范数仍会按 &radic;N 漂移，只有拆出 1/N 因子（Loop-&mu;P）才能对齐回同一条 &Theta;(1) 基准线。</figcaption>
+      </figure>
+
+      <p>近期三条代表路线分别给出了不同解法：</p>
+      <ul>
+        <li><strong>Loop-&mu;P（字节等，<a href="https://arxiv.org/abs/2606.18524">arXiv:2606.18524</a>）</strong>：从理论上把层间方差与跨循环相关性拆开。对包含 <span class="math"><i>L</i></span> 个独立层、循环 <span class="math"><i>N</i></span> 遍的网络，它将残差分支按 <span class="math">&epsilon; = <i>c</i> / (<i>N</i>&radic;<i>L</i>)</span> 缩放；当 <span class="math"><i>N</i> = 1</span> 时严格退化回 Depth-&mu;P，两者共同稳在 <span class="math">&Theta;(1)</span>。这样不仅稳住前向，还能让小 loop count 调出来的学习率直接迁移到高循环数，论文一路验证到了 <span class="math"><i>N</i> = 8</span>、384 执行层。
+          <p>顺带一提，深度参数化本身仍在演化。NeurIPS 2025 的 <a href="https://arxiv.org/abs/2505.01618">CompleteP</a> 指出，为避免深层分支退化成局部线性修正，现代深网络可能更适合 <span class="math">1/<i>L</i></span> 而非 <span class="math">1/&radic;<i>L</i></span> 缩放，这类规则正逐步进入 OLMo-core 等训练框架。</p>
+        </li>
+        <li><strong>Gated Progressive Update（<a href="https://z.ai/blog/glm-5.4?lang=en">GLM-5.4</a>）</strong>：智谱没有从零预训练，而是把已经训好的 750B GLM-5 Base 拿来做存量改造。为了避免直接覆盖 hidden state 撑爆激活范数，每轮循环出口加了一个 per-token 门控，控制本轮增量写入 residual stream 的比例：
+          <div class="eq"><i>h&#771;</i><sub><i>k</i></sub> = <i>F</i><sub>&theta;</sub>(<i>h</i><sub><i>k</i>&minus;1</sub>), &emsp; <i>h</i><sub><i>k</i></sub> = <i>h</i><sub><i>k</i>&minus;1</sub> + <i>g</i><sub><i>k</i></sub>(<i>h</i><sub><i>k</i>&minus;1</sub>)(<i>h&#771;</i><sub><i>k</i></sub> &minus; <i>h</i><sub><i>k</i>&minus;1</sub>)</div>
+          训完后两个 pass 出现了自然分工：第一遍写入保守、偏重汇总全局上下文，第二遍门控开大、做深度精修。注意，<strong>这和 Ouro 的 early-exit gate 完全不是一回事</strong>：Ouro 的门决定“还要不要接着算”，GLM-5.4 目前是固定两遍，门控决定“算完的结果写进去多少”。</li>
+        <li><strong>Prelude 重注入 + AttnRes（<a href="https://thinkingmachines.ai/news/inkling-2-mini/">Inkling 2 Mini</a>）</strong>：反复在同一个 <span class="math"><i>h</i><sub><i>k</i></sub></span> 上原地修改，越往后越容易把初始输入特征冲淡。Thinking Machines 的做法是每一轮循环都重新注入 Prelude（前 6 层）的输出，同时通过门控接收上一轮中间块传来的 message，再配合 Attention Residuals 混合早先各块输出：
+          <div class="eq"><i>h</i><sub><i>k</i>+1</sub> = <i>F</i><sub>&theta;</sub>(<i>P</i>(<i>x</i>), <i>m</i><sub><i>k</i></sub>)</div>
+        </li>
+      </ul>
+
+      <h3 id="where-to-loop">2.2 Where to loop：全层循环还是只循环中间层？</h3>
+      <p>Ouro 属于 2025 年 10 月最早把循环做进大规模预训练的工作，走的是全层循环：1.4B 版 24 层跑 4 遍（96 执行层），2.6B 版 48 层跑 4 遍（192 执行层）。网上不少转述把 2.6B 也误写成 24 层，原论文表 2 里 24 层其实属于 1.4B 版。</p>
+      <p>到了 2026 年，工业与开源实践几乎一边倒转向了<strong>“头尾单跑 + 中间循环”</strong>：</p>
+      <ul>
+        <li><strong>GLM-5.4</strong>：<code>26 + 28×2 + 24</code>（78 物理层 → 106 执行深度，+35.9%）；</li>
+        <li><strong>Inkling 2 Mini</strong>：<code>6 + 12×3 + 6</code>（24 物理层 → 48 执行深度）；</li>
+        <li><strong>NVIDIA <a href="https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16">Dory 1.0 4B</a></strong>：NVIDIA Nemotron Labs 2026 年 10 月开源的 4B 弹性深度循环模型，基于 nGPT 主干与混合 SWA、原生 NVFP4 预训练。结构是 <code>8 输入层 + 20 共享中间层×K + 8 输出层</code>，推理时可动态调节循环次数 <span class="math"><i>K</i> &isin; [1, 4]</span>。</li>
+      </ul>
+
+      <figure class="card tab-group">
+        <div class="card-head">
+          <div class="card-title"><span class="card-kicker">Fig 4</span>四家 Loop 模型的层结构总览与关键机制解剖</div>
+        </div>
+        <div class="arch-list">
+          <div class="arch-row">
+            <div class="arch-name">Ouro-1.4B<small>全层循环 · 24 物理层</small></div>
+            <div class="arch-track">
+              <div class="seg loop" style="flex:1">24 层 · Pass 1</div>
+              <div class="seg loop" style="flex:1">Pass 2</div>
+              <div class="seg loop" style="flex:1">Pass 3</div>
+              <div class="seg loop" style="flex:1">Pass 4</div>
+            </div>
+            <div class="arch-stat">96 执行层</div>
+          </div>
+          <div class="arch-row">
+            <div class="arch-name">GLM-5.4<small>存量改造 · 78 物理层</small></div>
+            <div class="arch-track">
+              <div class="seg single" style="flex:26">26</div>
+              <div class="seg loop" style="flex:28">28 · P1</div>
+              <div class="seg loop" style="flex:28">28 · P2</div>
+              <div class="seg single" style="flex:24">24</div>
+            </div>
+            <div class="arch-stat">106 执行层</div>
+          </div>
+          <div class="arch-row">
+            <div class="arch-name">Inkling 2 Mini<small>MoE + AttnRes · 24 层</small></div>
+            <div class="arch-track">
+              <div class="seg single" style="flex:6">6</div>
+              <div class="seg loop" style="flex:12">12 · P1</div>
+              <div class="seg loop" style="flex:12">12 · P2</div>
+              <div class="seg loop" style="flex:12">12 · P3</div>
+              <div class="seg single" style="flex:6">6</div>
+            </div>
+            <div class="arch-stat">48 执行层</div>
+          </div>
+          <div class="arch-row">
+            <div class="arch-name">Dory 1.0 4B<small>nGPT + 弹性深度（K=3 示意）</small></div>
+            <div class="arch-track">
+              <div class="seg single" style="flex:8">8</div>
+              <div class="seg loop" style="flex:20">20 · P1</div>
+              <div class="seg loop" style="flex:20">20 · P2</div>
+              <div class="seg loop" style="flex:20">20 · P3</div>
+              <div class="seg single" style="flex:8">8</div>
+            </div>
+            <div class="arch-stat">76 执行层</div>
+          </div>
+        </div>
+        <div class="legend">
+          <span><i class="swatch single"></i>单次执行（Prelude / Coda）</span>
+          <span><i class="swatch loop"></i>共享权重循环块</span>
+        </div>
+
+        <div class="arch-detail-wrap">
+          <p class="arch-detail-head">切换查看各家的核心数据流（门控 / 重注入 / AttnRes / KV Cache 处理）：</p>
+          <fieldset>
+            <legend class="sr-only">切换四家 Loop 模型机制解剖图</legend>
+            <input class="tab-radio sr-only" type="radio" name="arch-tab" id="arch-glm" checked>
+            <label class="tab-label" for="arch-glm">GLM-5.4（门控 + Hybrid KV）</label>
+            <input class="tab-radio sr-only" type="radio" name="arch-tab" id="arch-inkling">
+            <label class="tab-label" for="arch-inkling">Inkling 2 Mini（重注入 + AttnRes）</label>
+            <input class="tab-radio sr-only" type="radio" name="arch-tab" id="arch-dory">
+            <label class="tab-label" for="arch-dory">Dory 1.0 4B（Last-loop KV）</label>
+            <input class="tab-radio sr-only" type="radio" name="arch-tab" id="arch-ouro">
+            <label class="tab-label" for="arch-ouro">Ouro（Exit Gate）</label>
+
+            <div class="tab-panels">
+              <section class="tab-panel" id="panel-arch-glm">
+                <svg class="flow-svg" viewBox="0 0 560 175" role="img" aria-label="GLM-5.4 架构数据流：26层 Prelude 进入 28层共享块循环两遍并经门控更新，Pass 2 复用 Pass 1 全局 DSA KV 并新增 128 局部滑窗，最后经 24层 Coda 输出">
+                  <defs>
+                    <marker id="ag-gray" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#7a8594"/></marker>
+                    <marker id="ag-acc" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#9832cf"/></marker>
+                    <marker id="ag-teal" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#156758"/></marker>
+                  </defs>
+                  <rect x="16" y="42" width="84" height="44" rx="6" class="box"/>
+                  <text x="58" y="61" text-anchor="middle" style="font-weight:650">Prelude</text>
+                  <text x="58" y="77" text-anchor="middle" class="muted-lbl">26 层单跑</text>
+
+                  <rect x="132" y="34" width="144" height="60" rx="7" class="box-hi"/>
+                  <text x="204" y="56" text-anchor="middle" class="axis-lbl">共享中间块（28 层）</text>
+                  <text x="204" y="74" text-anchor="middle" class="muted-lbl">固定执行 Pass 1 &rarr; Pass 2</text>
+
+                  <rect x="308" y="42" width="112" height="44" rx="6" class="box-amber"/>
+                  <text x="364" y="61" text-anchor="middle" class="warn-lbl">Gated Update</text>
+                  <text x="364" y="77" text-anchor="middle" class="muted-lbl">g_k 控制增量写入</text>
+
+                  <rect x="452" y="42" width="90" height="44" rx="6" class="box"/>
+                  <text x="497" y="61" text-anchor="middle" style="font-weight:650">Coda</text>
+                  <text x="497" y="77" text-anchor="middle" class="muted-lbl">24 层单跑</text>
+
+                  <path d="M100,64 H128" stroke="#7a8594" stroke-width="1.6" fill="none" marker-end="url(#ag-gray)"/>
+                  <path d="M276,64 H304" stroke="#7a8594" stroke-width="1.6" fill="none" marker-end="url(#ag-gray)"/>
+                  <path d="M420,64 H448" stroke="#7a8594" stroke-width="1.6" fill="none" marker-end="url(#ag-gray)"/>
+
+                  <!-- Loop back arrow -->
+                  <path d="M364,42 V18 H204 V30" stroke="#9832cf" stroke-width="2" fill="none" marker-end="url(#ag-acc)"/>
+                  <text x="284" y="13" text-anchor="middle" class="axis-lbl">Pass 1 写入保守 &rarr; 送回 Pass 2 深度精修</text>
+
+                  <!-- Hybrid KV bar -->
+                  <rect x="76" y="118" width="408" height="44" rx="6" class="box-teal"/>
+                  <text x="280" y="136" text-anchor="middle" class="hi-lbl">Hybrid KV Cache（扛住 1M 上下文）</text>
+                  <text x="280" y="153" text-anchor="middle" class="muted-lbl">Pass 2 复用 Pass 1 的 DSA 全局 KV + 稀疏索引，仅新增最近 128 局部 KV</text>
+                  <path d="M204,94 V114" stroke="#156758" stroke-width="1.6" fill="none" marker-end="url(#ag-teal)"/>
+                </svg>
+                <p class="panel-note"><strong>GLM-5.4：</strong>从 750B 存量 Base 改造，靠每轮出口门控稳住残差，靠 Hybrid KV 把第二遍缓存开销从整份百万上下文压成 128 滑窗。</p>
+              </section>
+
+              <section class="tab-panel" id="panel-arch-inkling">
+                <svg class="flow-svg" viewBox="0 0 560 175" role="img" aria-label="Inkling 2 Mini 架构数据流：6层 Prelude 每轮重注入到 12层 MoE 循环块，结合上轮 Message 门控与 AttnRes 跨块聚合，最后进 6层 Coda">
+                  <defs>
+                    <marker id="ai-gray" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#7a8594"/></marker>
+                    <marker id="ai-acc" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#9832cf"/></marker>
+                    <marker id="ai-teal" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#156758"/></marker>
+                  </defs>
+                  <rect x="16" y="52" width="90" height="44" rx="6" class="box-teal"/>
+                  <text x="61" y="71" text-anchor="middle" class="hi-lbl">Prelude P(x)</text>
+                  <text x="61" y="87" text-anchor="middle" class="muted-lbl">6 层单跑</text>
+
+                  <rect x="150" y="42" width="186" height="64" rx="7" class="box-hi"/>
+                  <text x="243" y="64" text-anchor="middle" class="axis-lbl">共享中间块（12 层 MoE ×3）</text>
+                  <text x="243" y="82" text-anchor="middle" class="muted-lbl">每轮可路由不同专家 · 门控读 m_k</text>
+                  <text x="243" y="97" text-anchor="middle" class="muted-lbl">块间接入 Attention Residuals</text>
+
+                  <rect x="380" y="52" width="160" height="44" rx="6" class="box"/>
+                  <text x="460" y="71" text-anchor="middle" style="font-weight:650">Coda（6 层）</text>
+                  <text x="460" y="87" text-anchor="middle" class="muted-lbl">聚合多块特征输出</text>
+
+                  <path d="M106,74 H146" stroke="#7a8594" stroke-width="1.6" fill="none" marker-end="url(#ai-gray)"/>
+                  <path d="M336,74 H376" stroke="#7a8594" stroke-width="1.6" fill="none" marker-end="url(#ai-gray)"/>
+
+                  <!-- Prelude re-injection top loop -->
+                  <path d="M61,52 V20 H212 V38" stroke="#156758" stroke-width="2" fill="none" marker-end="url(#ai-teal)"/>
+                  <text x="140" y="14" text-anchor="middle" class="hi-lbl">每轮重新注入 Prelude 输出 P(x)</text>
+
+                  <!-- Message + AttnRes bottom feedback -->
+                  <path d="M312,106 V142 H182 V110" stroke="#9832cf" stroke-width="2" fill="none" marker-end="url(#ai-acc)"/>
+                  <text x="248" y="158" text-anchor="middle" class="axis-lbl">上轮 Message m_k（门控调节）+ AttnRes 深度回读早先块输出</text>
+                </svg>
+                <p class="panel-note"><strong>Inkling 2 Mini：</strong>把 <strong>Loop + MoE + AttnRes</strong> 叠在一起。每轮重新注入 Prelude 防止初始特征被冲淡，不同循环还能激活不同专家。</p>
+              </section>
+
+              <section class="tab-panel" id="panel-arch-dory">
+                <svg class="flow-svg" viewBox="0 0 560 175" role="img" aria-label="Dory 1.0 4B 架构数据流：8层输入块进 20层 nGPT+SWA 共享块循环 K 遍，通过 Last-loop KV 覆写保持 1倍显存，进 8层输出块">
+                  <defs>
+                    <marker id="ad-gray" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#7a8594"/></marker>
+                    <marker id="ad-acc" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#9832cf"/></marker>
+                    <marker id="ad-teal" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#156758"/></marker>
+                  </defs>
+                  <rect x="20" y="42" width="90" height="44" rx="6" class="box"/>
+                  <text x="65" y="61" text-anchor="middle" style="font-weight:650">输入块</text>
+                  <text x="65" y="77" text-anchor="middle" class="muted-lbl">8 层单跑</text>
+
+                  <rect x="148" y="34" width="236" height="60" rx="7" class="box-hi"/>
+                  <text x="266" y="56" text-anchor="middle" class="axis-lbl">共享中间块（20 层 nGPT + 混合 SWA）</text>
+                  <text x="266" y="74" text-anchor="middle" class="muted-lbl">推理期弹性循环 K = 1..4 遍</text>
+
+                  <rect x="422" y="42" width="114" height="44" rx="6" class="box"/>
+                  <text x="479" y="61" text-anchor="middle" style="font-weight:650">输出块</text>
+                  <text x="479" y="77" text-anchor="middle" class="muted-lbl">8 层单跑</text>
+
+                  <path d="M110,64 H144" stroke="#7a8594" stroke-width="1.6" fill="none" marker-end="url(#ad-gray)"/>
+                  <path d="M384,64 H418" stroke="#7a8594" stroke-width="1.6" fill="none" marker-end="url(#ad-gray)"/>
+                  <path d="M342,34 V16 H190 V30" stroke="#9832cf" stroke-width="2" fill="none" marker-end="url(#ad-acc)"/>
+                  <text x="266" y="12" text-anchor="middle" class="axis-lbl">弹性循环 K 遍（归一化主干稳住范数）</text>
+
+                  <rect x="108" y="118" width="316" height="44" rx="6" class="box-teal"/>
+                  <text x="266" y="136" text-anchor="middle" class="hi-lbl">可选 Last-loop KV Cache（循环层只留 1 份）</text>
+                  <text x="266" y="153" text-anchor="middle" class="muted-lbl">默认逐轮缓存；开启后新轮覆写旧轮，只留末轮 KV</text>
+                  <path d="M266,94 V114" stroke="#156758" stroke-width="1.6" fill="none" marker-end="url(#ad-teal)"/>
+                </svg>
+                <p class="panel-note"><strong>Dory 1.0 4B：</strong>弹性深度 + 默认逐轮缓存 / 可选 Last-loop KV 覆写（下文 2.5 节清华团队正是拿它拆解“历史 KV 深度 vs 当前 token 深度”）。</p>
+              </section>
+
+              <section class="tab-panel" id="panel-arch-ouro">
+                <svg class="flow-svg" viewBox="0 0 560 175" role="img" aria-label="Ouro 架构数据流：全层共享块循环最多4遍，每轮由 Exit Gate 决定提前退出或继续循环">
+                  <defs>
+                    <marker id="ao-gray" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#7a8594"/></marker>
+                    <marker id="ao-acc" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#9832cf"/></marker>
+                    <marker id="ao-amb" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#b45309"/></marker>
+                  </defs>
+                  <rect x="20" y="42" width="84" height="44" rx="6" class="box"/>
+                  <text x="62" y="68" text-anchor="middle" style="font-weight:650">Embedding</text>
+
+                  <rect x="138" y="34" width="164" height="60" rx="7" class="box-hi"/>
+                  <text x="220" y="56" text-anchor="middle" class="axis-lbl">全层共享栈 F_&theta;</text>
+                  <text x="220" y="74" text-anchor="middle" class="muted-lbl">24 层 (1.4B) / 48 层 (2.6B)</text>
+
+                  <rect x="336" y="42" width="106" height="44" rx="6" class="box-amber"/>
+                  <text x="389" y="61" text-anchor="middle" class="warn-lbl">Exit Gate q_k</text>
+                  <text x="389" y="77" text-anchor="middle" class="muted-lbl">判断是否停步</text>
+
+                  <rect x="472" y="42" width="72" height="44" rx="6" class="box"/>
+                  <text x="508" y="68" text-anchor="middle" style="font-weight:650">LM Head</text>
+
+                  <path d="M104,64 H134" stroke="#7a8594" stroke-width="1.6" fill="none" marker-end="url(#ao-gray)"/>
+                  <path d="M302,64 H332" stroke="#7a8594" stroke-width="1.6" fill="none" marker-end="url(#ao-gray)"/>
+                  <path d="M442,64 H468" stroke="#b45309" stroke-width="1.8" fill="none" marker-end="url(#ao-amb)"/>
+                  <text x="455" y="34" text-anchor="middle" class="warn-lbl">退出</text>
+
+                  <path d="M389,42 V17 H220 V30" stroke="#9832cf" stroke-width="2" fill="none" marker-end="url(#ao-acc)"/>
+                  <text x="305" y="12" text-anchor="middle" class="axis-lbl">未达阈值 &rarr; 送回继续下一轮（至多 4 遍）</text>
+
+                  <rect x="106" y="118" width="368" height="44" rx="6" class="box"/>
+                  <text x="290" y="136" text-anchor="middle" style="font-weight:650">跨轮 KV 实证（表 14）</text>
+                  <text x="290" y="153" text-anchor="middle" class="muted-lbl">朴素每轮各存；Decode 仅留末轮近无损，仅留首轮直接崩盘</text>
+                </svg>
+                <p class="panel-note"><strong>Ouro：</strong>最早把自适应退出门做进预训练的路线，用均匀先验 KL 防塌缩，但在 RL 阶段也率先撞上了 rollout-training 深度不一致问题。</p>
+              </section>
+            </div>
+          </fieldset>
+        </div>
+
+        <figcaption>上半部各行按自身总执行深度归一化展示比例（Ouro-2.6B 为 48 层×4 遍 = 192 执行层），不代表跨模型参数量或 FLOPs 比例；下半部可切换查看四家在门控、重注入、AttnRes 和 KV Cache 上的差异。</figcaption>
+      </figure>
+
+      <p>Thinking Machines 专门做过受控消融：<strong>在 28 项评测里，循环中间 12 层有 27 项赢过循环最后 12 层。</strong> 直觉上也说得通：前部层偏基础表征构建，尾部层偏词表投影与输出对齐，中间层才是做多步语义变换的主战场。</p>
+      <p>有意思的是，智谱和 Thinking Machines 在“等算力是否划算”上给出了看似打架的结论。智谱在其从零预训练对照里发现等算力下普通 Transformer 更优，于是选择改造存量 750B Base；Thinking Machines 在自己的 scaling ladder 上按 held-out loss 推算，非循环模型要花超过 <strong>1.5×</strong> 训练算力才能追平循环版。两边的架构细节（MoE、AttnRes、Prelude 重注入）、训练数据、规模和评测指标都不一样，目前还远没到盖棺定论的时候。</p>
+
+      <h3 id="kv-and-stop">2.3 KV Cache 膨胀与自适应停止（以及 RL 的暗坑）</h3>
+      <p>Loop Transformer 最容易被低估的成本在 KV Cache。对同一层 Attention：</p>
+      <div class="eq"><i>K</i><sup>(1)</sup> = <i>W</i><sub><i>K</i></sub><i>h</i><sup>(1)</sup>, &emsp; <i>K</i><sup>(2)</sup> = <i>W</i><sub><i>K</i></sub><i>h</i><sup>(2)</sup></div>
+      <p>权重 <span class="math"><i>W</i><sub><i>K</i></sub></span> 确实共用，但输入 hidden state 变了，<span class="math"><i>K</i><sup>(1)</sup> &ne; <i>K</i><sup>(2)</sup></span>。<strong>共享权重既不自动共享激活，也不自动共享 KV Cache。</strong> 朴素实现下循环 4 遍就得存 4 份 KV，放进百万上下文直接显存爆炸。</p>
+      <p>Ouro 表 14 专门测过跨轮共享 KV 的后果：prefill 阶段强行共享，GSM8K 直接暴跌十多分；但 decode 阶段只保留<strong>最后一轮</strong>的 KV，GSM8K 仅从 <strong>78.92</strong> 微微滑到 <strong>78.85</strong>；换成只留第一轮则直接崩到 <strong>18.73</strong>。连“留哪一轮”都能决定生死。</p>
+      <p>工程界顺着这个特性走出了两条很实用的路：</p>
+      <ul>
+        <li><strong>GLM-5.4 的 Hybrid KV Cache</strong>：GLM-5 Base 本身用了 DeepSeek Sparse Attention（DSA），由轻量 indexer 挑出相关历史位置。GLM-5.4 第二轮直接复用第一轮选出的全局 KV 和稀疏索引（零额外索引开销），只为最近 <strong>128 个 token</strong> 维护第二轮独立的局部滑窗 KV。额外一遍循环的缓存代价从“整份百万上下文”压成了一个 128 长度的小窗口。</li>
+        <li><strong>NVIDIA <a href="https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16">Dory 1.0 4B</a> 的 Last-loop KV</strong>：Dory 默认逐轮缓存，同时也提供可选的 Last-loop 模式。开启后，每跑完新一轮循环就用新算出的 KV 覆写上一轮，只保留最后一轮的 KV 留在缓存里，使循环层 KV 占用与非循环模型持平。</li>
+      </ul>
+
+      <p>至于 <strong>When to stop（自适应深度）</strong>，目前反而是最没解决好的一环。Ouro 在每轮挂一个退出门，用带均匀先验 KL 正则的损失防止训练早期直接塌缩到某一固定深度：</p>
+      <div class="eq">&Lscr; = &sum;<sub><i>k</i>=1..<i>K</i></sub> <i>q</i><sub><i>k</i></sub> &Lscr;<sub>NTP</sub><sup>(<i>k</i>)</sup> + &beta; <i>D</i><sub>KL</sub>(<i>q</i> &Vert; <i>U</i>)</div>
+      <p>但到了 RL 阶段（DAPO / GRPO），Ouro 踩进了一个极具启发性的深坑：<strong>rollout-training 计算图深度不一致。</strong> 假如推理端对某个 token 实际跑了 4 轮才采样出 <span class="math"><i>a</i><sub><i>t</i></sub> ~ &pi;<sub>&theta;</sub><sup>(4)</sup>(&middot;&mid;<i>h</i><sub><i>t</i></sub>)</span>，训练端算 loss 时退出门却判它第 2 轮就该停，再拿 <span class="math">log &pi;<sub>&theta;</sub><sup>(2)</sup>(<i>a</i><sub><i>t</i></sub>&mid;<i>h</i><sub><i>t</i></sub>)</span> 去更新梯度，这两者根本不是同一个 policy。这意味着未来真要做 token-level adaptive-depth RL，rollout 引擎不仅要记录 token logprob，还得把每个 token 的实际循环深度一起存下来对齐。</p>
+      <p>这个坑其实和 MoE 做 RL 时遇到的“专家路由翻转”是精确的横向/纵向对偶，也正好呼应后文 3.1 节的 MoE–Loop 对偶关系。MoE 界已经走出两条解法：一类是像 <a href="https://arxiv.org/abs/2510.11370">Rollout Routing Replay（R3，arXiv:2510.11370）</a> 那样，把推理端选中的离散路径原样回放到训练端，对应到 Loop 上就是纵向的 Depth Replay；另一类是 Qwen 团队的 <a href="https://arxiv.org/abs/2507.18071">GSPO（arXiv:2507.18071）</a>，把重要性采样和裁剪从 token 级改到序列级，用整条序列均摊局部路径翻转的方差。</p>
+      <p>目前公开文献还没见到把类 GSPO 算法直接用于动态深度 Loop RL 的系统实证。考虑到 Loop 退出深度变化还会经由历史 KV 向后续 token 级联放大（见下文 2.5 节），未来很可能得把序列级优化与 Depth Replay 结合起来用……如果 GRPO / PPO 这套策略梯度范式仍在 Agentic RL 的场景下发光发热的话。</p>
+
+      <h3 id="loop-economics">2.4 四家模型速览与一笔“算力盈亏账”</h3>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>维度</th>
+              <th>Ouro-1.4B / 2.6B</th>
+              <th>GLM-5.4</th>
+              <th>Inkling 2 Mini</th>
+              <th>Dory 1.0 4B</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>参数规模</strong></td>
+              <td>1.4B / 2.6B（Dense）</td>
+              <td>~750B（MoE）</td>
+              <td>26.4B 总 / 3.4B 基础 / 5.4B 循环激活</td>
+              <td>4B（nGPT + 混合 SWA）</td>
+            </tr>
+            <tr>
+              <td><strong>循环结构</strong></td>
+              <td>24×4（1.4B）<br>48×4（2.6B）</td>
+              <td>26 + 28×2 + 24<br>（78 → 106 层）</td>
+              <td>6 + 12×3 + 6<br>（24 → 48 层）</td>
+              <td>8 + 20×K + 8<br>（K 可调 1–4）</td>
+            </tr>
+            <tr>
+              <td><strong>KV 处理</strong></td>
+              <td>朴素多轮；验证过末轮 KV</td>
+              <td>Hybrid KV（复用全局与索引 + 128 局部）</td>
+              <td>中间块逐轮存独立 KV 与卷积状态（1M 上下文）</td>
+              <td>默认逐轮缓存；可选 Last-loop KV 覆写</td>
+            </tr>
+            <tr>
+              <td><strong>自适应深度</strong></td>
+              <td>设计支持 early-exit</td>
+              <td>固定 2 遍</td>
+              <td>默认 3 遍；另发 <code>varloop</code> 研究版</td>
+              <td>推理时可调（1–4 遍）</td>
+            </tr>
+            <tr>
+              <td><strong>标志性设计</strong></td>
+              <td>预训练自适应退出</td>
+              <td>残差阻尼门控 + 存量改造</td>
+              <td>Prelude 重注入 + AttnRes + 多模态</td>
+              <td>NVFP4 预训练 + 末轮 KV</td>
+            </tr>
+            <tr>
+              <td><strong>权重开放</strong></td>
+              <td>开放</td>
+              <td>暂未开放</td>
+              <td>开放（~20 GB 低精度）</td>
+              <td>开放（BF16 / NVFP4 / GGUF）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>上面已经聊过 Ouro 的能力边界和 Dory 的设计取舍；下面再补 Inkling 和智谱各自放出的两组受控消融，刚好从“不写 CoT”和“写 CoT”两个侧面把效果看清：</p>
+      <ul>
+        <li><strong>可控因果验证（Inkling 变深度研究版）</strong>：<a href="https://huggingface.co/thinkingmachines/TML-d24-varloop-research">TML-d24-varloop-research</a> 允许固定完全相同的权重、输入和解码策略，只改循环次数。Thinking Machines 做了一项强制<strong>完全不写 CoT、直接吐答案</strong>的 <em>Think Fast</em> 评测：每道题都标了“人类平均要花多久才能做出来”的难度标尺，然后测模型能稳住 <strong>50% 正确率</strong>的难度上限。权重一字不动，只跑 1 遍时它只能直出“人类做 <strong>16 秒</strong>级别”的题，改成跑 3 遍后上限直接涨到“人类做 <strong>37 秒</strong>级别”，翻倍还多；在某项串行推理任务上甚至外推到 10 遍仍有提升。</li>
+        <li><strong>受控 30B 缩微模型消融</strong>：智谱用 30B 同架构模型做的受控对照（非 750B 旗舰实测），Loop 版多用了约 10% 训练算力：</li>
+      </ul>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Benchmark</th>
+              <th class="num">普通 30B</th>
+              <th class="num">Loop 30B</th>
+              <th class="num">分数变化</th>
+              <th class="num">输出长度变化</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>AIME 2025</td>
+              <td class="num">19.17</td>
+              <td class="num"><strong>30.42</strong></td>
+              <td class="num pos">+11.25</td>
+              <td class="num">-2.0%</td>
+            </tr>
+            <tr>
+              <td>GPQA-Diamond</td>
+              <td class="num">47.58</td>
+              <td class="num"><strong>56.26</strong></td>
+              <td class="num pos">+8.68</td>
+              <td class="num">-11.7%</td>
+            </tr>
+            <tr>
+              <td>AA-LCR</td>
+              <td class="num">40.33</td>
+              <td class="num"><strong>47.67</strong></td>
+              <td class="num pos">+7.34</td>
+              <td class="num">-9.7%</td>
+            </tr>
+            <tr>
+              <td>MMLU-Pro</td>
+              <td class="num">71.65</td>
+              <td class="num"><strong>75.05</strong></td>
+              <td class="num pos">+3.40</td>
+              <td class="num">-14.9%</td>
+            </tr>
+            <tr>
+              <td>IFBench</td>
+              <td class="num">50.20</td>
+              <td class="num"><strong>53.47</strong></td>
+              <td class="num pos">+3.27</td>
+              <td class="num">-13.0%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>看到“输出长度全线缩短”，很容易产生一个错觉：Loop 省算力了。忽略 prefill、attention 随长度的二次项与系统开销，总生成 FLOPs 比例近似是：</p>
+      <div class="eq">
+        <span class="frac"><span><i>C</i><sub>loop</sub></span><span><i>C</i><sub>normal</sub></span></span>
+        &approx;
+        <span class="frac"><span><i>F</i><sub>loop</sub></span><span><i>F</i><sub>normal</sub></span></span>
+        &middot;
+        <span class="frac"><span><i>T</i><sub>loop</sub></span><span><i>T</i><sub>normal</sub></span></span>
+      </div>
+      <p>其中 <span class="math"><i>C</i></span> 是回答一道题的总生成计算量，<span class="math"><i>F</i></span> 是每生成 1 个 token 的单步计算量，<span class="math"><i>T</i></span> 是最终生成的输出 token 长度，等式两侧写的都是 Loop 模型相对普通模型的<strong>比值</strong>。</p>
+      <p>拿 GLM-5.4 执行深度增加 35.9%（单步约 1.36×）估算：输出至少缩减 <strong>26.5%</strong> 才能打平；若只缩减 12%，总算力反而上升约 <strong>19.7%</strong>。何况实际使用中观察到，线上 GLM-5.4 对比上一代旗舰 GLM-5.3 的输出长度往往不降反增。</p>
+
+      <figure class="card" id="calc-card">
+        <div class="card-head">
+          <div class="card-title"><span class="card-kicker">Fig 5</span>Loop 推理算力盈亏计算器</div>
+        </div>
+        <div class="calc-controls">
+          <div class="control-box">
+            <label for="flops-mul"><span>单 token 计算量倍率</span><output id="out-mul">1.36×</output></label>
+            <input id="flops-mul" type="range" min="1.05" max="2.50" step="0.01" value="1.36">
+          </div>
+          <div class="control-box">
+            <label for="len-drop"><span>输出 token 缩减比例</span><output id="out-drop">12%</output></label>
+            <input id="len-drop" type="range" min="0" max="60" step="1" value="12">
+          </div>
+        </div>
+        <div class="calc-metrics">
+          <div class="metric-pill">
+            <span class="k">总生成计算量变化</span>
+            <span class="v neg" id="out-delta">+19.7%</span>
+          </div>
+          <div class="metric-pill">
+            <span class="k">Loop 相对总算力</span>
+            <span class="v" id="out-ratio">1.20×</span>
+          </div>
+          <div class="metric-pill">
+            <span class="k">盈亏平衡所需缩减</span>
+            <span class="v" id="out-break">26.5%</span>
+          </div>
+        </div>
+        <div class="bar-compare">
+          <div class="bar-row">
+            <span>普通模型</span>
+            <div class="bar-bg"><div class="bar-fill base" style="width:40%"></div></div>
+            <span class="num">1.00×</span>
+          </div>
+          <div class="bar-row">
+            <span>Loop 模型</span>
+            <div class="bar-bg"><div class="bar-fill loop-up" id="bar-loop" style="width:48%"></div></div>
+            <span class="num" id="bar-loop-txt">1.20×</span>
+          </div>
+        </div>
+        <figcaption>简化 FLOPs 估算，默认值 1.36× 对应 GLM-5.4 执行深度增加 35.9%，12% 为假设的输出缩减比例，不计 prefill 与 KV 访存变化。拖动滑块可以看到：只要输出缩减跑不过盈亏平衡点，总算力其实是涨的。</figcaption>
+      </figure>
+
+      <p>所以 <strong>Loop 首先换取的不是总 FLOPs 下降，而是“参数/显存预算锁死时，用额外算力换更高的智能上限”</strong>，例如拿 750B 的部署门槛去够更大尺寸模型的表现。至于官方宣称的“等效 2T–3T”，目前缺乏同算力严格对照，当个产品定位听听就行。</p>
+
+      <h3 id="loop-behind">2.5 一个反直觉的新发现：Loop Behind</h3>
+      <p>就在 GLM-5.4 发布后一天（11 月 24 日），清华研究者 Xijie Gong 等直接拿 NVIDIA 开源的 <strong>Dory 1.0 4B</strong> 做了组解剖实验，发表了 <a href="https://huggingface.co/blog/XijieGong/loop-behind-rethinking-where-extra-loops-pay-off-i">Loop Behind</a>，问了一个几乎所有人都忽略的问题：</p>
+      <blockquote><p>额外循环带来的分数增益，到底来自“当前 token 多算了一遍”，还是来自“之前 token 多算一遍后留下的更深 KV Cache”？</p></blockquote>
+      <p>在正常 2 遍循环解码（默认逐轮缓存）下，历史 token 第 1 遍产出浅层 <span class="math">KV<sub>1</sub></span>，第 2 遍产出更深加工的 <span class="math">KV<sub>2</sub></span>，后续 token 逐轮读取对应深度的历史 KV。作者把“历史 token 留在 Cache 里的是深层还是浅层 KV”和“当前 token 自己跑几遍再吐字”解耦成三组实验，在 12 个 benchmark 上测出的平均增益（相对 1 遍基线）非常惊人：</p>
+
+      <figure class="card">
+        <div class="card-head">
+          <div class="card-title"><span class="card-kicker">Fig 6</span>Dory-4B · 改变历史 KV 深度后能恢复多少增益（12 项 Benchmark 均值）</div>
+        </div>
+        <div class="lb-bars">
+          <div class="lb-row">
+            <span>原生双循环（L<sub>2</sub>[KV<sub>2</sub>]：逐轮读对应深度 KV）</span>
+            <div class="lb-track"><div class="lb-fill primary" style="width:100%"></div></div>
+            <span class="lb-val">+7.2</span>
+          </div>
+          <div class="lb-row">
+            <span><strong>L<sub>1</sub>[KV<sub>2</sub>]</strong>（历史供深 KV<sub>2</sub>，当前<strong>仅跑 1 遍</strong>吐字）</span>
+            <div class="lb-track"><div class="lb-fill teal" style="width:94.4%"></div></div>
+            <span class="lb-val pos">+6.8</span>
+          </div>
+          <div class="lb-row">
+            <span><strong>L<sub>2</sub>[KV<sub>1</sub>]</strong>（历史仅留浅 KV<sub>1</sub>，当前硬跑 2 遍）</span>
+            <div class="lb-track"><div class="lb-fill muted" style="width:11.1%"></div></div>
+            <span class="lb-val">+0.8</span>
+          </div>
+        </div>
+        <figcaption>相对于 1 遍基线的平均分数增益。只靠读取历史 token 经深度循环产出的 KV<sub>2</sub>，当前 token 跑 1 遍就恢复了 6.8 / 7.2 的增益；反向在浅历史上硬跑 2 遍仅得 +0.8。</figcaption>
+      </figure>
+
+      <p>这直接把 Loop 从纯算法问题推进了推理系统调度：既然当前 token 跑一遍就能拿到几乎全部质量，完全可以先吐字（readout），再在下一步把上一位置没跑完的第二遍与新位置的第一遍拼进同一批并行补算，也就是论文提出的 <em>Loop-Behind Decoding</em>。作者在扩展验证里还对比了另两款模型：在 <strong>Huginn-0125</strong> 上同样复现了深层历史 KV 的主导优势，但在 <strong>Ouro-1.4B</strong> 上跨轮读取直接失效。虽然不能直接外推到 GLM 或 Inkling，但它至少提醒我们：连“Loop 为什么有效”这件事，学界都还没摸透。</p>
+
+      <h2 id="unified-graph">三、视野拉开：现代架构都在拆解同一套绑定关系</h2>
+      <p>把 Loop 放到更大的版图里，回头看标准 PreNorm Decoder-only Transformer。令 <span class="math"><i>h</i><sub>&ell;,<i>t</i></sub></span> 表示位置 <span class="math"><i>t</i></span> 经过第 <span class="math">&ell;</span> 层（<span class="math">&ell; = 1, &hellip;, <i>L</i></span>）后的残差流状态，一次增量解码写成：</p>
+      <div class="eq"><i>h</i>&prime;<sub>&ell;,<i>t</i></sub> = <i>h</i><sub>&ell;&minus;1,<i>t</i></sub> + <span class="op">Attn</span><sub>&ell;</sub>(<span class="op">Norm</span>(<i>h</i><sub>&ell;&minus;1,<i>t</i></sub>), <span class="op">KV</span><sub>&ell;,&lt;<i>t</i></sub>), &emsp; <i>h</i><sub>&ell;,<i>t</i></sub> = <i>h</i>&prime;<sub>&ell;,<i>t</i></sub> + <span class="op">FFN</span><sub>&ell;</sub>(<span class="op">Norm</span>(<i>h</i>&prime;<sub>&ell;,<i>t</i></sub>))</div>
+      <p>其中 <span class="math"><span class="op">KV</span><sub>&ell;,&lt;<i>t</i></sub></span> 存着历史位置的键值。本层 Attention 从当前输入投影出 <span class="math"><i>Q</i>, <i>K</i>, <i>V</i></span>，用当前 <span class="math"><i>Q</i></span> 读取截至位置 <span class="math"><i>t</i></span> 的键值，并把当前 <span class="math"><i>K</i>, <i>V</i></span> 写进缓存留给后续位置。</p>
+      <p>这套今天最常见的经典写法，其实默认把五件事焊死在了一起：</p>
+      <ol>
+        <li><strong>层号与权重</strong>：有多少层独立权重，就严格跑多少层计算，每个位置依序走一遍；</li>
+        <li><strong>位置与 FFN</strong>：同一层所有 token 都经过完全相同的稠密 FFN 参数；</li>
+        <li><strong>层号与 KV</strong>：每层 Attention 各自生产并维护一份本层的历史 KV Cache；</li>
+        <li><strong>深度与残差流</strong>：跨层只走一条残差流，每层更新以固定系数 1 等权相加；</li>
+        <li><strong>跨步状态传递</strong>：生成下一步时从采样出的离散 token embedding 起步，能通过 Attention 回读历史 KV，但上一步顶层状态 <span class="math"><i>h</i><sub><i>L</i>,<i>t</i></sub></span> 没有直连到下一步输入 <span class="math"><i>h</i><sub>0,<i>t</i>+1</sub></span>。</li>
+      </ol>
+
+      <figure class="card">
+        <div class="card-head">
+          <div class="card-title"><span class="card-kicker">Fig 7</span>标准 PreNorm Decoder-only Transformer 的五处默认绑定</div>
+        </div>
+        <svg class="flow-svg" style="max-width:41rem" viewBox="0 0 640 370" role="img" aria-label="标准 PreNorm Decoder-only Transformer 结构图，标出五处默认绑定及对应的现代架构拆解方式：1 层数与计算深度（Loop）、2 全量 FFN（MoE）、3 每层独立 KV Cache（YOCO/CED/CSA2）、4 单一等权残差流（AttnRes 与 mHC）、5 离散 Token ID 跨步瓶颈（Recycler）">
+          <defs>
+            <marker id="st-gray" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#8b95a5"/></marker>
+            <marker id="st-blue" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#3b82f6"/></marker>
+            <marker id="st-teal" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--teal)"/></marker>
+            <marker id="st-teal-rev" markerWidth="6" markerHeight="6" refX="1" refY="3" orient="auto"><path d="M6,0 L0,3 L6,6 Z" fill="var(--teal)"/></marker>
+          </defs>
+
+          <!-- Outer xL stacked block -->
+          <rect x="82" y="84" width="226" height="212" rx="10" fill="var(--accent-soft)" fill-opacity="0.32" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="5 3"/>
+          <text x="98" y="102" class="axis-lbl" style="font-size:11px">&times;L 独立层（l = 1&hellip;L）</text>
+
+          <!-- Top: LM Head -->
+          <rect x="135" y="20" width="144" height="34" rx="6" class="box"/>
+          <text x="207" y="41" text-anchor="middle" style="font-weight:650">LM Head &rarr; 采样 a_t</text>
+
+          <!-- Arrow from top + to LM Head -->
+          <path d="M207,112 V58" stroke="#8b95a5" stroke-width="1.6" fill="none" marker-end="url(#st-gray)"/>
+          <text x="216" y="74" class="muted-lbl">顶层 h_t</text>
+
+          <!-- Upper residual add (+) -->
+          <circle cx="207" cy="122" r="10" fill="var(--surface)" stroke="#3b82f6" stroke-width="1.6"/>
+          <text x="207" y="126" text-anchor="middle" style="fill:#3b82f6;font-weight:700;font-size:13px">+</text>
+
+          <!-- Dense FFN sub-block -->
+          <rect x="134" y="146" width="146" height="38" rx="6" class="box-amber"/>
+          <text x="207" y="162" text-anchor="middle" class="warn-lbl">RMSNorm &rarr; Dense FFN</text>
+          <text x="207" y="176" text-anchor="middle" class="muted-lbl" style="font-size:10px">所有 token 走全量参数</text>
+          <path d="M207,146 V135" stroke="#8b95a5" stroke-width="1.5" fill="none" marker-end="url(#st-gray)"/>
+
+          <!-- Lower residual add (+) -->
+          <circle cx="207" cy="212" r="10" fill="var(--surface)" stroke="#3b82f6" stroke-width="1.6"/>
+          <text x="207" y="216" text-anchor="middle" style="fill:#3b82f6;font-weight:700;font-size:13px">+</text>
+          <path d="M207,202 V188" stroke="#8b95a5" stroke-width="1.5" fill="none" marker-end="url(#st-gray)"/>
+
+          <!-- Upper residual bypass (left spine) -->
+          <path d="M207,194 H106 V122 H193" stroke="#3b82f6" stroke-width="2" fill="none" marker-end="url(#st-blue)"/>
+
+          <!-- Causal Attention sub-block -->
+          <rect x="134" y="238" width="146" height="38" rx="6" class="box-teal"/>
+          <text x="207" y="254" text-anchor="middle" class="hi-lbl">RMSNorm &rarr; Attention</text>
+          <text x="207" y="268" text-anchor="middle" class="muted-lbl" style="font-size:10px">读历史 · 写本层缓存</text>
+          <path d="M207,238 V225" stroke="#8b95a5" stroke-width="1.5" fill="none" marker-end="url(#st-gray)"/>
+
+          <!-- Bottom: Embedding -->
+          <rect x="135" y="320" width="144" height="34" rx="6" class="box"/>
+          <text x="207" y="341" text-anchor="middle" style="font-weight:650">Embedding E(x_t)</text>
+          <path d="M207,320 V280" stroke="#8b95a5" stroke-width="1.6" fill="none" marker-end="url(#st-gray)"/>
+
+          <!-- Lower residual bypass (left spine) -->
+          <path d="M207,288 H106 V212 H193" stroke="#3b82f6" stroke-width="2" fill="none" marker-end="url(#st-blue)"/>
+
+          <!-- Per-layer KV Cache box -->
+          <rect x="326" y="238" width="80" height="38" rx="6" class="box-teal"/>
+          <text x="366" y="254" text-anchor="middle" class="hi-lbl">每层 KV_l</text>
+          <text x="366" y="268" text-anchor="middle" class="muted-lbl" style="font-size:10px">独立缓存</text>
+          <path d="M284,257 H322" stroke="var(--teal)" stroke-width="1.6" fill="none" marker-start="url(#st-teal-rev)" marker-end="url(#st-teal)"/>
+
+          <!-- Far-left autoregressive feedback loop -->
+          <path d="M135,37 H37 V337 H131" stroke="#8b95a5" stroke-width="1.6" stroke-dasharray="5 3" fill="none" marker-end="url(#st-gray)"/>
+          <rect x="6" y="192" width="62" height="40" rx="6" class="box"/>
+          <text x="37" y="209" text-anchor="middle" style="font-size:10.5px;font-weight:650">仅传离散</text>
+          <text x="37" y="224" text-anchor="middle" class="muted-lbl" style="font-size:10px">token ID</text>
+
+          <!-- Numbered weld badges on diagram -->
+          <circle cx="82" cy="84" r="10" fill="var(--accent)"/>
+          <text x="82" y="88" text-anchor="middle" style="fill:#fff;font-weight:750;font-size:11px">1</text>
+
+          <circle cx="284" cy="142" r="10" fill="var(--amber)"/>
+          <text x="284" y="146" text-anchor="middle" style="fill:#fff;font-weight:750;font-size:11px">2</text>
+
+          <circle cx="406" cy="236" r="10" fill="var(--teal)"/>
+          <text x="406" y="240" text-anchor="middle" style="fill:#fff;font-weight:750;font-size:11px">3</text>
+
+          <circle cx="106" cy="158" r="10" fill="#3b82f6"/>
+          <text x="106" y="162" text-anchor="middle" style="fill:#fff;font-weight:750;font-size:11px">4</text>
+
+          <circle cx="37" cy="182" r="10" fill="#64748b"/>
+          <text x="37" y="186" text-anchor="middle" style="fill:#fff;font-weight:750;font-size:11px">5</text>
+
+          <!-- Divider & Right-hand Key Panel -->
+          <line x1="422" y1="22" x2="422" y2="354" stroke="var(--border)" stroke-width="1"/>
+          <text x="436" y="34" class="axis-lbl">五处默认绑定 &rarr; 现代拆解</text>
+
+          <rect x="434" y="48" width="198" height="52" rx="7" class="box"/>
+          <circle cx="452" cy="74" r="10" fill="var(--accent)"/>
+          <text x="452" y="78" text-anchor="middle" style="fill:#fff;font-weight:750;font-size:11px">1</text>
+          <text x="469" y="69" style="font-weight:700;font-size:11.5px">层数 &harr; 计算深度</text>
+          <text x="469" y="87" class="muted-lbl">Loop 重复调用共享权重</text>
+
+          <rect x="434" y="110" width="198" height="52" rx="7" class="box"/>
+          <circle cx="452" cy="136" r="10" fill="var(--amber)"/>
+          <text x="452" y="140" text-anchor="middle" style="fill:#fff;font-weight:750;font-size:11px">2</text>
+          <text x="469" y="131" style="font-weight:700;font-size:11.5px">全量 Dense FFN</text>
+          <text x="469" y="149" class="muted-lbl">MoE 稀疏路由</text>
+
+          <rect x="434" y="172" width="198" height="52" rx="7" class="box"/>
+          <circle cx="452" cy="198" r="10" fill="var(--teal)"/>
+          <text x="452" y="202" text-anchor="middle" style="fill:#fff;font-weight:750;font-size:11px">3</text>
+          <text x="469" y="193" style="font-weight:700;font-size:11.5px">每层独立 KV Cache</text>
+          <text x="469" y="211" class="muted-lbl">YOCO / CED / CSA2 共享</text>
+
+          <rect x="434" y="234" width="198" height="52" rx="7" class="box"/>
+          <circle cx="452" cy="260" r="10" fill="#3b82f6"/>
+          <text x="452" y="264" text-anchor="middle" style="fill:#fff;font-weight:750;font-size:11px">4</text>
+          <text x="469" y="255" style="font-weight:700;font-size:11.5px">单一等权残差流</text>
+          <text x="469" y="273" class="muted-lbl">AttnRes 寻址 · mHC 多流</text>
+
+          <rect x="434" y="296" width="198" height="52" rx="7" class="box"/>
+          <circle cx="452" cy="322" r="10" fill="#64748b"/>
+          <text x="452" y="326" text-anchor="middle" style="fill:#fff;font-weight:750;font-size:11px">5</text>
+          <text x="469" y="317" style="font-weight:700;font-size:11.5px">离散 Token 跨步瓶颈</text>
+          <text x="469" y="335" class="muted-lbl">Recycler 连续状态直通</text>
+        </svg>
+        <figcaption>左：标准 PreNorm Decoder-only Transformer 的单步计算与跨步自回归闭环；右：五个编号焊点分别对应下文现代架构切开的位置（注：Engram 不替换 FFN，而是根据局部 token ID 哈希查静态参数表后门控注入残差流）。</figcaption>
+      </figure>
+      <p>这些都不是神经网络的数学公理，只是最规整的默认计算图写法。与其生造一套抽象原语，不如直接对着上面的方程和结构图，把所有新架构拆成<strong>两类值</strong>和<strong>三个问题</strong>来看。</p>
+      <p>两类值的边界只看一条：<strong>值从哪里来。</strong></p>
+      <ul>
+        <li><strong>静态参数 <span class="math">&Theta;</span></strong>：训练完成后固定下来、跨请求共享，包括 Attention/FFN 权重、MoE 专家权重，以及 Engram 这类可学习查找表。它的存储账只看参数或表本身的规模。</li>
+        <li><strong>运行时状态</strong>：本次前向动态算出来的张量，包括残差流 <span class="math"><i>h</i><sub>&ell;,<i>t</i></sub></span>、浅层中间特征和各层 KV Cache。它的生命周期取决于谁还要读它：浅层特征通常只留给同一位置的后续层，历史 KV 则要留给后续位置。哪怕某段前缀 KV 被持久化到主机内存或 SSD 跨请求复用，它本质上仍是具体前缀在前向里算出的状态，容量账仍按“前缀 × 位置 × 层数”来算。</li>
+      </ul>
+      <p>分清这两类值之后，看任何一种新架构，只需要沿着图追问三件事：</p>
+      <ul>
+        <li><strong>这次调用用哪组静态参数 <span class="math">&Theta;</span>？</strong></li>
+        <li><strong>它消费和保留哪些运行时状态？</strong></li>
+        <li><strong>沿这些依赖，哪些计算必须先完成？</strong></li>
+      </ul>
+      <p>光是第三问，就能瞬间看清为什么同样叫“共享”，系统收益却天差地别：Loop 让多个执行深度共用同一份权重，但前后轮状态仍要串行传递，算力反而变多；YOCO 让后半段多层共用同一份由前半段产出的全局 KV，旧位置在后半段不再有任何下游消费者，于是 prefill 得以成片跳过。</p>
+      <p>按这把尺子量下来，近两年七种代表性架构的分工与代价一目了然：</p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>架构</th>
+              <th>参数与状态怎么流动</th>
+              <th>换来什么</th>
+              <th>系统代价与边界</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Loop Transformer</strong></td>
+              <td>多个执行深度复用同一组层权重，每轮承接上一轮更新后的 <span class="math"><i>h</i></span></td>
+              <td>给定执行深度，独立权重更少</td>
+              <td>给定权重多跑一轮即多一段串行计算；权重需反复从 HBM 重读，跨轮 KV 能否复用看具体设计</td>
+            </tr>
+            <tr>
+              <td><strong>MoE</strong></td>
+              <td>按当前隐藏状态路由选出 Top-K 专家，只执行选中分支</td>
+              <td>固定单 token 激活参数时，大幅扩大静态参数池</td>
+              <td>低延迟常驻部署时需存全部专家权重；跨卡专家并行带来 all-to-all 通信与热点负载不均</td>
+            </tr>
+            <tr>
+              <td><strong>Attention Residuals</strong></td>
+              <td>同一位置的后续子层（或块）按内容加权回读较浅层输出</td>
+              <td>浅层特征可按需直达深层，缓解残差膨胀</td>
+              <td>需保留浅层激活或块摘要供后续读取，流水线并行时额外增加跨卡传输</td>
+            </tr>
+            <tr>
+              <td><strong>mHC</strong></td>
+              <td>同一位置维护多条并行残差流，经双随机约束矩阵混合读写</td>
+              <td>拓宽状态通路的同时稳住深层信号与梯度幅值</td>
+              <td>每层读写更宽的残差状态并计算混合系数，依赖融合 kernel 压缩访存</td>
+            </tr>
+            <tr>
+              <td><strong>Recycler</strong></td>
+              <td>新增 <span class="math"><i>h</i><sub><i>L</i>,<i>t</i></sub> &rarr; <i>h</i><sub>0,<i>t</i>+1</sub></span> 直通边，经轻量适配器加到下一步 embedding</td>
+              <td>下一 token 在底层即可拿到上一步连续表征</td>
+              <td>Decode 几乎零延迟；训练与 prefill 若精确执行会退化成串行，需两遍错位前向近似</td>
+            </tr>
+            <tr>
+              <td><strong>YOCO / CED / CSA2</strong></td>
+              <td>后半段各层保留独立 <span class="math"><i>Q</i></span>，统一读取前半段产出的共享全局 KV；CSA2 进一步分层复用 Top-K 索引</td>
+              <td>全局 KV 份数大减；YOCO 可精确跳过旧位置后半段 prefill，CSA2 复用索引层省去候选打分</td>
+              <td>后半段共享历史表达受限于编码器出口；V4.1-Flash 解码器局部滑窗需靠末尾 128 位有限重放近似恢复</td>
+            </tr>
+            <tr>
+              <td><strong>Engram</strong></td>
+              <td>用局部 n-gram 哈希查静态参数表，再由当前隐藏状态门控注入残差流</td>
+              <td>为常见局部模式提供直接查表路径，扩表容量时单 token 仅读少量表项</td>
+              <td>需存放超大参数表并承担稀疏访存，地址可提前算，放主机内存时可预取。主干与门控计算仍照跑</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>这些改动彼此正交，完全可以叠进同一个模型里。比如 Inkling 2 Mini 同时叠了 <strong>Loop + MoE + AttnRes</strong>，DeepSeek-V4.1-Flash 同时叠了 <strong>MoE + CED/CSA2 + SWA 有限重放 + Engram + mHC</strong>。一个 token 完全可以在同一组循环层里跑三遍，每一遍再按当轮状态路由进不同专家。算存储容量时，共享层权重只记一份；算执行量时，要逐轮计入实际走过的专家；算真实延迟时，还要看权重搬运、专家通信和串行等待有多少落在关键路径上。下面把除了 Loop 之外的四组关键交换逐个拆清。</p>
+
+      <h3 id="moe">3.1 MoE：与 Loop 恰好形成对偶</h3>
+      <p>如果说 Loop 是在<strong>纵向</strong>用计算换参数容量，MoE 就是在<strong>横向</strong>用参数容量换单 token FLOPs。路由器按当前 hidden state 给一组 FFN 专家打分，只挑 Top-K 执行：</p>
+      <div class="eq"><i>y</i> = &sum;<sub><i>i</i> &isin; TopK(<i>g</i>(<i>x</i>))</sub> <i>w</i><sub><i>i</i></sub> <i>E</i><sub><i>i</i></sub>(<i>x</i>)</div>
+      <p><a href="https://arxiv.org/html/2412.19437v2#S2.SS1.SSS2">DeepSeek-V3</a> 把这一维度拉到 671B 总参、单 token 激活 37B：前 3 层用稠密 FFN，后 58 个 MoE 层每层在 256 个路由专家里选 8 个，再加 1 个共享专家。</p>
+      <p>但这里最容易把账算错：没选中的 248 个专家确实免掉了 FFN 乘法，它们的权重依然得稳稳躺在集群的 GPU 显存里。一旦专家跨卡分布，计算就立刻变成了<strong>通信问题</strong>：当前卡必须把 token 的激活发到持有目标专家的卡上，算完再回收，也就是专家并行里的 all-to-all。</p>
+      <p>算力省下来了，只要热点专家把某一张卡打爆，或者跨卡传输盖不住计算，整批请求照样干等。这就是为什么 DeepSeek-V3 技术报告要单独为 prefill 和 decode 设计完全不同的专家放置和通信重叠策略。单看 <code>671B / 37B</code> 这个比值，推不出线上延迟。</p>
+      <p>而把 MoE 和 Loop 叠在一起时（如 Inkling 2 Mini），两根正交旋钮还会产生一个很漂亮的副产物：<strong>同一个 token 在不同循环轮次里拿到的状态不同，路由器完全可以把它送进不同的专家组合</strong>，比如 <span class="math"><i>E</i><sub>3</sub> &rarr; <i>E</i><sub>7</sub> &rarr; <i>E</i><sub>12</sub></span>。哪怕权重表共用，实际走过的子网络路径依然每圈不同。</p>
+
+      <figure class="card" id="fig-moe">
+        <div class="card-head">
+          <div class="card-title"><span class="card-kicker">Fig 8</span>MoE 稀疏路由与跨卡通信</div>
+        </div>
+        <svg class="flow-svg" viewBox="0 0 552 250" role="img" aria-label="Router 选出八个路由专家；激活跨卡派发，专家结果回收后与共享专家合并。未选专家权重常驻显存。">
+          <defs>
+            <marker id="moe-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="var(--muted)"/></marker>
+            <marker id="moe-transfer" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="var(--teal)"/></marker>
+          </defs>
+
+          <text x="14" y="24" class="axis-lbl">当前 GPU</text>
+          <text x="393" y="24" class="axis-lbl">目标 GPU · 专家并行</text>
+          <rect x="14" y="44" width="100" height="44" rx="6" class="box"/>
+          <text x="64" y="70" text-anchor="middle">token 状态 x</text>
+          <rect x="141" y="44" width="122" height="44" rx="6" class="box-hi"/>
+          <text x="202" y="62" text-anchor="middle">Router 打分</text>
+          <text x="202" y="78" text-anchor="middle" class="axis-lbl">Top-K · 256 选 8</text>
+          <rect x="393" y="44" width="145" height="44" rx="6" class="box-teal"/>
+          <text x="465" y="62" text-anchor="middle">选中的 8 个路由专家</text>
+          <text x="465" y="78" text-anchor="middle" class="hi-lbl">各自执行 FFN</text>
+
+          <rect x="14" y="111" width="100" height="32" rx="6" class="box"/>
+          <text x="64" y="131" text-anchor="middle">共享专家 FFN</text>
+          <rect x="141" y="111" width="122" height="32" rx="6" class="box-hi"/>
+          <text x="202" y="131" text-anchor="middle">加权合并</text>
+          <rect x="141" y="164" width="122" height="30" rx="6" class="box"/>
+          <text x="202" y="183" text-anchor="middle">MoE 输出</text>
+          <g fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#moe-arrow)">
+            <path d="M114,66 H137"/>
+            <path d="M64,88 V107"/>
+            <path d="M114,127 H137"/>
+            <path d="M202,143 V160"/>
+          </g>
+          <g fill="none" stroke="var(--teal)" stroke-width="1.8" marker-end="url(#moe-transfer)">
+            <path d="M263,66 H389"/>
+            <path d="M465,88 V117 Q465,127 455,127 H267"/>
+          </g>
+          <text x="328" y="56" text-anchor="middle" class="hi-lbl">All-to-All 派发激活</text>
+          <text x="348" y="117" text-anchor="middle" class="hi-lbl">All-to-All 回收结果</text>
+
+          <rect x="393" y="151" width="145" height="43" rx="6" class="box-skip"/>
+          <text x="465" y="169" text-anchor="middle" class="muted-lbl">未选的 248 个专家</text>
+          <text x="465" y="184" text-anchor="middle" class="muted-lbl">权重留在显存，跳过 FFN</text>
+
+          <rect x="14" y="211" width="524" height="31" rx="6" class="box"/>
+          <text x="27" y="231" class="axis-lbl">叠加 Loop</text>
+          <text x="110" y="231">同一 token 每轮状态不同，可能选中不同专家，如 E₃ → E₇ → E₁₂</text>
+        </svg>
+        <figcaption>以 DeepSeek-V3 的专家数为例。每个 token 都经过共享专家，路由专家按需执行。</figcaption>
+      </figure>
+
+      <h3 id="info-flow">3.2 AttnRes、mHC 与 Recycler：把算出来的信息真正用起来</h3>
+      <p>这一组技术<strong>都不直接跳过计算</strong>，它们花的是少量额外存储与访存，买的是更直接的信息通路。</p>
+      <ul>
+        <li><strong>Attention Residuals（Kimi，<a href="https://arxiv.org/pdf/2603.15031">arXiv:2603.15031</a>）</strong>
+          <p>标准 PreNorm 残差不断把每层更新等权累加：<span class="math"><i>h</i><sub><i>l</i></sub> = <i>x</i> + &sum;<sub><i>i</i>&lt;<i>l</i></sub> <i>F</i><sub><i>i</i></sub>(<i>h</i><sub><i>i</i></sub>)</span>。即便有 RMSNorm，它归一化的也只是送进分支的输入，而非残差主干本身。主干范数越滚越大，浅层线索会被糊成一团，后层固定尺度的更新也越来越难推动主干方向，这就是 <a href="https://arxiv.org/abs/2502.05795">Curse of Depth</a> 现象。AttnRes 把 Self-Attention 的思想搬到了<strong>深度方向</strong>：让后面的子层拿一个学出来的查询向量，对同一 token 较浅层的输出做 softmax 加权检索：<span class="math"><i>h</i><sub><i>l</i></sub> = &sum;<sub><i>i</i>&lt;<i>l</i></sub> &alpha;<sub><i>i</i>&rarr;<i>l</i></sub> <i>v</i><sub><i>i</i></sub></span>。</p>
+          <p>由于权重非负且之和固定为 1（凸组合），Full AttnRes 保证聚合向量的范数不会超过历史输出里的最大值，顺带吸收了一部分残差膨胀问题。不过真要保留所有单层输出，显存和流水线跨卡通信都吃不消，所以落地通常用 <strong>Block AttnRes</strong>。它在块内累加连续几层，只保留块摘要参与跨块注意力。深度超参迁移仍要单独考虑。服务时已完成的块不再变化，可以批量读一次同时服务后续多个查询。在 48B 总参 / 3B 激活的 Kimi Linear 对照实验（表 3）中，GPQA-Diamond 从 <strong>36.9 提到 44.4</strong>，MMLU-Pro 保持在 52.2。</p>
+          <figure class="card" id="fig-attnres">
+            <div class="card-head">
+              <div class="card-title"><span class="card-kicker">Fig 9</span>Attention Residuals：单 token 沿深度方向回读</div>
+            </div>
+            <svg class="flow-svg" viewBox="0 0 552 253" role="img" aria-label="同一 token 从 Embedding 向上依次通过三个块。深层块以学习到的查询对浅层和中层块摘要做 softmax 加权回读。">
+              <defs>
+                <marker id="attnres-depth" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--muted)"/></marker>
+                <marker id="attnres-read" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="var(--teal)"/></marker>
+              </defs>
+
+              <text x="26" y="28" class="axis-lbl">同一 token</text>
+              <path d="M105,211 V52" stroke="var(--muted)" stroke-width="1.3" fill="none" marker-end="url(#attnres-depth)"/>
+              <text x="92" y="135" text-anchor="end" class="muted-lbl">沿深度执行</text>
+
+              <rect x="135" y="36" width="190" height="42" rx="6" class="box-hi"/>
+              <text x="230" y="53" text-anchor="middle">深层 Block 3</text>
+              <text x="230" y="68" text-anchor="middle" class="axis-lbl">可学习查询 · 块内累加</text>
+              <rect x="135" y="95" width="190" height="42" rx="6" class="box"/>
+              <text x="230" y="112" text-anchor="middle">中层 Block 2</text>
+              <text x="230" y="127" text-anchor="middle" class="muted-lbl">块内累加，产出块摘要</text>
+              <rect x="135" y="154" width="190" height="42" rx="6" class="box"/>
+              <text x="230" y="171" text-anchor="middle">浅层 Block 1</text>
+              <text x="230" y="186" text-anchor="middle" class="muted-lbl">块内累加，产出块摘要</text>
+              <rect x="135" y="213" width="190" height="30" rx="6" class="box"/>
+              <text x="230" y="232" text-anchor="middle">Embedding</text>
+
+              <g fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="2 2" marker-end="url(#attnres-depth)">
+                <path d="M230,213 V199"/>
+                <path d="M230,154 V140"/>
+                <path d="M230,95 V81"/>
+              </g>
+              <g fill="none" stroke="var(--teal)" stroke-width="2" marker-end="url(#attnres-read)">
+                <path d="M325,116 C425,116 425,66 329,66"/>
+                <path d="M325,175 C507,175 507,49 329,49"/>
+              </g>
+              <text x="430" y="22" text-anchor="middle" class="hi-lbl">跨块按内容回读</text>
+              <text x="430" y="37" text-anchor="middle" class="muted-lbl">softmax 权重 α<tspan baseline-shift="sub" font-size="8">i→ℓ</tspan></text>
+            </svg>
+            <figcaption>灰色箭头表示同一 token 的执行顺序。绿色曲线表示深层块按内容回读较浅的块摘要。</figcaption>
+          </figure>
+        </li>
+        <li><strong>Hyper-Connections 家族（HC / mHC / iHC）</strong>
+          <p>和 AttnRes 是深度方向上恰好对偶的两条路：AttnRes 像<strong>深度 Attention</strong>，把浅层历史摘要留下来按内容回读，显存随块数增长；Hyper-Connections 这一族像<strong>深度多流状态机</strong>，只维护固定几条当前并行残差流，状态大小与总深度无关，省掉了跨层翻旧账的缓存，代价转成每层读写更宽的当前状态。起点是字节 Seed 提出的 <strong>Hyper-Connections（HC，<a href="https://arxiv.org/abs/2409.19606">arXiv:2409.19606</a>）</strong>：把单一残差流扩成多条并行流，每层先把多条流加权合成一份输入送进子层算一次，再把结果分写回各条流，并用可学习矩阵在旧残差流之间混合交换信息；但无约束流间混合破坏了残差的恒等映射性质，深层容易训崩。DeepSeek 的 <strong>mHC（Manifold-Constrained Hyper-Connections，<a href="https://arxiv.org/abs/2512.24880">arXiv:2512.24880</a>）</strong> 通过 Sinkhorn-Knopp 等流形约束，把旧残差流间的混合矩阵压成谱范数恒为 1 的<strong>双随机矩阵</strong>，守住了旧残差流连乘不指数放大这一关键通路，实验上显著稳住了超深网络训练；DeepSeek-V4.1-Flash 还专门写了融合的 Mega-mHC kernel 压低多流访存往返。</p>
+          <p>到了 2026 下半年的工程落地，各家进一步在“表达力”和“推理访存”之间做裁剪。腾讯在 <strong><a href="https://huggingface.co/tencent/Hy4-flash">Hy4-flash</a></strong> 里采用 <strong>iHC（identity Hyper-Connections）</strong>，同样维护 4 条并行残差流，但直接省去重的流间稠密混合矩阵，让主干直通、仅留轻量读写权重，换取更低的推理期访存带宽开销；Qwen 4 架构预览版 <strong><a href="https://huggingface.co/Qwen/Qwen3.8-Flash-Next">Qwen3.8-Flash-Next</a></strong> 也采用了同路的 4 分支 <strong>Gated Residual</strong>，用数据相关的逐元素读门控和逐分支标量写门控兼顾稳定与推理效率。</p>
+          <figure class="card" id="fig-hc">
+            <div class="card-head">
+              <div class="card-title"><span class="card-kicker">Fig 10</span>Hyper-Connections 家族：mHC 与 iHC 的四条残差流</div>
+            </div>
+            <svg class="flow-svg" viewBox="0 0 552 336" role="img" aria-label="四条旧残差流对称汇入加权读入合成一份输入，Attention 或 FFN 只执行一次，输出经加权分写对称散出四份更新。旧残差流旁路在 mHC 中由双随机矩阵混合，在 iHC 中各自直通。写回更新与对应旁路结果相加。">
+              <defs>
+                <marker id="hc-update" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--accent)"/></marker>
+                <marker id="hc-bypass" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--teal)"/></marker>
+              </defs>
+
+              <text x="22" y="22" class="axis-lbl">计算分支 · 四流读入写回</text>
+              <rect x="104" y="58" width="102" height="52" rx="6" class="box"/>
+              <text x="155" y="80" text-anchor="middle">加权读入</text>
+              <text x="155" y="96" text-anchor="middle" class="muted-lbl">合成 1 份输入</text>
+              <rect x="228" y="58" width="116" height="52" rx="6" class="box-hi"/>
+              <text x="286" y="80" text-anchor="middle">Attention / FFN</text>
+              <text x="286" y="96" text-anchor="middle" class="axis-lbl">子层只算 1 次</text>
+              <rect x="366" y="58" width="102" height="52" rx="6" class="box"/>
+              <text x="417" y="80" text-anchor="middle">加权分写</text>
+              <text x="417" y="96" text-anchor="middle" class="muted-lbl">得到 4 份更新</text>
+
+              <g fill="none" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#hc-update)">
+                <!-- Symmetric 4-stream fan-in -->
+                <path d="M24,42 Q62,56 100,67"/>
+                <path d="M24,70 Q62,75 100,79"/>
+                <path d="M24,98 Q62,93 100,89"/>
+                <path d="M24,126 Q62,112 100,101"/>
+                <!-- Center straight connectors -->
+                <path d="M206,84 H224"/>
+                <path d="M344,84 H362"/>
+                <!-- Symmetric 4-stream fan-out -->
+                <path d="M468,67 Q500,56 528,43"/>
+                <path d="M468,79 Q500,75 528,70"/>
+                <path d="M468,89 Q500,93 528,98"/>
+                <path d="M468,101 Q500,112 528,125"/>
+              </g>
+              <text x="24" y="142" class="muted-lbl">4 条旧残差流</text>
+              <text x="530" y="142" text-anchor="end" class="muted-lbl">4 份更新</text>
+
+              <line x1="22" y1="156" x2="530" y2="156" stroke="var(--border)"/>
+              <text x="22" y="176" class="axis-lbl">旧残差流旁路 · 两种实现</text>
+              <text x="22" y="198" class="hi-lbl">mHC · 流间混合</text>
+              <text x="299" y="198" class="hi-lbl">iHC · 恒等旁路</text>
+              <rect x="103" y="210" width="76" height="67" rx="6" class="box-teal"/>
+              <text x="141" y="237" text-anchor="middle">B<tspan baseline-shift="sub" font-size="9">ℓ</tspan></text>
+              <text x="141" y="260" text-anchor="middle" class="hi-lbl">双随机矩阵</text>
+              <g fill="none" stroke="var(--teal)" stroke-width="1.4" marker-end="url(#hc-bypass)">
+                <path d="M22,219 H99"/><path d="M179,219 H253"/>
+                <path d="M22,235 H99"/><path d="M179,235 H253"/>
+                <path d="M22,251 H99"/><path d="M179,251 H253"/>
+                <path d="M22,267 H99"/><path d="M179,267 H253"/>
+                <path d="M299,219 H526"/>
+                <path d="M299,235 H526"/>
+                <path d="M299,251 H526"/>
+                <path d="M299,267 H526"/>
+              </g>
+              <text x="22" y="294" class="muted-lbl">旧残差流连乘的谱范数为 1</text>
+              <text x="299" y="294" class="muted-lbl">四条旧残差流各自直通，减少推理访存</text>
+
+              <rect x="22" y="307" width="508" height="24" rx="6" class="box"/>
+              <text x="276" y="323" text-anchor="middle">每条新残差流 = 对应旧残差流旁路结果 + 写回更新</text>
+            </svg>
+            <figcaption>两种设计都只执行一次子层，并把更新加回旧残差流。区别在于 mHC 会先混合旧残差流，iHC 让它们各自直通。</figcaption>
+          </figure>
+        </li>
+        <li><strong>Recycler（字节 Seed，<a href="https://seed.bytedance.com/en/public_papers/1792932657675">Recycler 论文主页</a>）</strong>
+          <p>把视角从“同一 token 跨层”切到“相邻 token 跨步”。普通自回归生成完一个 token，顶层算出的高维 hidden state <span class="math"><i>h</i><sub><i>t</i></sub></span> 会被采样成一个离散 token ID，下一步又得老老实实从词表查静态 embedding 起步。历史 KV 虽然还能通过 Attention 读取，但顶层到下一步底层之间并没有直通线。Recycler 多接了一根轻量残差线，把 <span class="math"><i>h</i><sub><i>t</i></sub></span> 归一化后过一个线性变换，直接加到下一 token 的 embedding 上：</p>
+          <div class="eq"><i>x</i><sub><i>t</i>+1</sub> = <i>E</i>(<i>a</i><sub><i>t</i></sub>) + <span class="op">Adapter</span>(<i>h</i><sub><i>t</i></sub>)</div>
+          <p>论文标题敢叫 <em>Cost-Free</em>，是因为逐字 decode 本来就要等上一步算完，顺手拿现成的 <span class="math"><i>h</i><sub><i>t</i></sub></span> 几乎零额外延迟，常规 KV Cache 大小也不变。<strong>真正贵在训练和 prefill</strong>：如果强求位置 <span class="math"><i>t</i></span> 必须等位置 <span class="math"><i>t</i>&minus;1</span> 走到顶层，整个序列并行就彻底退化成 RNN。作者的工程折中很巧妙，叫<strong>两遍并行错位近似</strong>：第一遍正常并行跑完全序列拿到各位置顶层 <span class="math"><i>h</i><sup>(1)</sup></span>，第二遍把 <span class="math"><i>h</i><sup>(1)</sup></span> 整体右移一格喂给相邻位置再并行跑一次。预训练算力约翻倍，推理 prefill 则可选一遍或两遍，随后都进入同样的逐 token 反馈 decode。表 1 的 22 项评测均值里，常规基线 <strong>62.9</strong>；对同一份两遍 SFT 权重，prompt 只跑一遍 prefill 做到 <strong>63.9</strong>，跑两遍做到 <strong>66.7</strong>（若 SFT 阶段也只配一遍，则为 65.3）。</p>
+          <figure class="card" id="fig-recycler">
+            <div class="card-head">
+              <div class="card-title"><span class="card-kicker">Fig 11</span>Recycler：跨 token 顶层连续状态直通</div>
+            </div>
+            <svg class="flow-svg" viewBox="0 0 520 215" role="img" aria-label="Recycler 将上一步顶层 hidden state 通过轻量 adapter 传入下一步输入">
+              <defs>
+                <marker id="recycler-step" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="var(--muted)"/></marker>
+                <marker id="recycler-feedback" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="var(--accent)"/></marker>
+              </defs>
+              <text x="110" y="20" text-anchor="middle" class="axis-lbl">位置 t</text>
+              <text x="410" y="20" text-anchor="middle" class="axis-lbl">位置 t+1</text>
+
+              <rect x="60" y="168" width="100" height="28" rx="6" class="box"/>
+              <text x="110" y="186" text-anchor="middle">输入</text>
+              <rect x="53" y="98" width="114" height="44" rx="6" class="box"/>
+              <text x="110" y="124" text-anchor="middle">Transformer 主干</text>
+              <rect x="60" y="34" width="100" height="28" rx="6" class="box-hi"/>
+              <text x="110" y="52" text-anchor="middle">顶层 h_t</text>
+              <path d="M110,168 V145" stroke="var(--muted)" stroke-width="1.5" fill="none" marker-end="url(#recycler-step)"/>
+              <path d="M110,98 V65" stroke="var(--muted)" stroke-width="1.5" fill="none" marker-end="url(#recycler-step)"/>
+
+              <rect x="355" y="168" width="110" height="28" rx="6" class="box-teal"/>
+              <text x="410" y="186" text-anchor="middle">E(a_t) + Adapter</text>
+              <rect x="350" y="98" width="120" height="44" rx="6" class="box"/>
+              <text x="410" y="124" text-anchor="middle">Transformer 主干</text>
+              <rect x="355" y="34" width="110" height="28" rx="6" class="box"/>
+              <text x="410" y="52" text-anchor="middle">预测 t+2</text>
+              <path d="M410,168 V145" stroke="var(--muted)" stroke-width="1.5" fill="none" marker-end="url(#recycler-step)"/>
+              <path d="M410,98 V65" stroke="var(--muted)" stroke-width="1.5" fill="none" marker-end="url(#recycler-step)"/>
+
+              <path d="M160,44 H304 Q316,44 316,56 V162 Q316,174 328,174 H351" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 3" fill="none" marker-end="url(#recycler-step)"/>
+              <text x="255" y="35" text-anchor="middle" class="muted-lbl">常规：采样 token ID &rarr; 查表</text>
+
+              <path d="M160,54 C215,72 225,188 351,188" stroke="var(--accent)" stroke-width="2.4" fill="none" marker-end="url(#recycler-feedback)"/>
+              <text x="208" y="156" text-anchor="middle" class="axis-lbl">连续状态直通</text>
+              <text x="208" y="173" text-anchor="middle" class="muted-lbl">(Norm + Linear)</text>
+            </svg>
+            <figcaption>箭头跨过 token 边界，从上一步顶层 <span class="math"><i>h</i><sub><i>t</i></sub></span> 直接连到下一步底层输入。Decode 阶段几乎零额外延迟。训练用两遍并行错位近似，推理 prefill 可选一遍或两遍。</figcaption>
+          </figure>
+        </li>
+      </ul>
+
+      <h3 id="yoco-deepseek">3.3 YOCO 与 DeepSeek-V4.1-Flash：改写依赖，再反手丢掉缓存</h3>
+      <p>如果说上面都在“多算”或“多传”，<strong><a href="https://papers.neurips.cc/paper_files/paper/2024/file/0df38cd13520747e1e64e5b123a78ef8-Paper-Conference.pdf">YOCO（NeurIPS 2024）</a></strong> 是真正从计算图依赖上切掉冗余的一刀。</p>
+      <p>设想一个典型 Agent 场景：工具吐回 10,000 token 的编译日志，模型只需输出 100 token 的排查命令。在普通 Transformer 里，即便你根本不关心日志中间任何位置的预测，仍然必须把这 10,000 个位置从第 1 层算到顶层。因为最后生成答案时，第 30 层的 Q 要读旧位置在第 30 层算出来的 K、V。</p>
+      <p>YOCO 换了个画法：按前向执行顺序把网络拦腰拆成<strong>前半段（Self-Decoder）</strong>（用滑窗或递推维护有限状态）和<strong>后半段（Cross-Decoder）</strong>。按 Transformer 论文习惯自下而上画图时，先跑的前半段画在下方，后跑的后半段画在上方。前半段出口统一为所有位置生成一份全局共享 KV；后半段每一层仍保留自己的权重和 Q，只是全部去读同一份共享历史。依赖关系一改，旧位置走完前半段就完成了全部历史使命。从要输出的首字倒着追依赖图，<strong>根本不存在需要旧位置走后半段的路径</strong>，于是 prefill 阶段可以直接精确跳过所有旧位置的后半段计算（进入 decode 逐字生成时，每个新 token 仍正常走完全网）。</p>
+      <p>实测收益非常夸张：3B 模型在 H100-80GB 上，32K 输入的 prefill 提速 <strong>2.87×</strong>，512K 输入更是从约 180 秒降到不到 <strong>6 秒</strong>。这同时吃到了“跳过后半段”和“前半段线性处理长序列”两重红利。</p>
+      <p><strong><a href="https://arxiv.org/html/2609.19969v1#S2.SS2">DeepSeek-V4.1-Flash</a></strong> 把 YOCO 的思路推进到了极致的“架构–系统协同设计”，在同一个模型里做了两件方向完全相反的交换：</p>
+      <ol>
+        <li><strong>CED + CSA2（靠共享省算力和 HBM）</strong>
+          <p>40 层语言主干切成 20 层因果编码器 + 20 层解码器，解码器全局 KV 从编码器末层投影共享，使长输入主体 prefill 激活 <strong>8B</strong>、decode 激活 <strong>16B</strong>，精准贴合 Agent 长输入短输出负载。更细的是全局分支 <strong>CSA2</strong>，它把一次全局 Attention 拆成三个独立步骤：“制备 KV 条目”“筛选 Top-K 候选位置索引”“拿本层 Q 做加权读取”，再静态编排出三种层模式：</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>CSA2 模式</th>
+                  <th>全局 KV</th>
+                  <th>Top-K 索引</th>
+                  <th>本层 Attention</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Full</strong></td>
+                  <td>新建</td>
+                  <td>新算</td>
+                  <td>执行（本层 Q）</td>
+                </tr>
+                <tr>
+                  <td><strong>Reindex</strong></td>
+                  <td>复用</td>
+                  <td>新算</td>
+                  <td>执行（本层 Q）</td>
+                </tr>
+                <tr>
+                  <td><strong>Reuse</strong></td>
+                  <td>复用</td>
+                  <td>复用</td>
+                  <td>执行（本层 Q）</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          整网只在 4 处生产全局 KV（解码器只在首层产一份），配合条目压缩与低位宽存储，全局 KV 足迹压到了 <strong>每 token 890 字节</strong>，约为上一代 V4-Flash 全局部分的 <strong>1/4</strong>。吓哭了。</li>
+        <li><strong>SWA 有限重放与选择性丢弃（靠重算省持久存储）</strong>
+          <p>解码器每层还保留局部滑窗（SWA）抓取近邻细节，但这给“旧位置跳过解码器”留了个缺口：严格恢复多层局部状态会一路向前牵连更早位置。DeepSeek 的工程拍板很果断，直接做<strong>近似重建</strong>。prefill 末尾只取最后 <strong>128 个位置</strong>送进解码器重放，并在后训练中刻意模拟这种截断，让模型提前适应。</p>
+          <figure class="card" id="fig-yoco">
+            <div class="card-head">
+              <div class="card-title"><span class="card-kicker">Fig 12</span>Prefill 阶段：YOCO 精确跳层与 DeepSeek-V4.1-Flash 末尾 128 位 SWA 截断重放</div>
+            </div>
+            <svg class="flow-svg" viewBox="0 0 540 228" role="img" aria-label="对比 Prefill 阶段 YOCO 与 DeepSeek-V4.1-Flash 处理同一条 10,000 token 长输入：图中自下而上先执行前半段再进后半段，YOCO 旧位置精确跳过后半段仅末位走后半段；DeepSeek-V4.1-Flash 解码器保留局部滑窗，需对末尾 128 位重放并在窗口左边界截断局部依赖">
+              <defs>
+                <marker id="yoco-kv" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--teal)"/></marker>
+              </defs>
+
+              <!-- Row 1: YOCO -->
+              <text x="14" y="16" class="axis-lbl">YOCO · Prefill（精确跳过旧位置后半段）</text>
+              <text x="94" y="42" text-anchor="end" class="muted-lbl">后半段</text>
+              <text x="94" y="53" text-anchor="end" class="muted-lbl" style="font-size:9px">Cross-Dec</text>
+              <rect x="102" y="27" width="362" height="30" rx="5" class="box-skip"/>
+              <text x="283" y="46" text-anchor="middle" class="muted-lbl">旧位置无下游读者 &rarr; 精确略过</text>
+              <rect x="468" y="27" width="58" height="30" rx="5" class="box-hi"/>
+              <text x="497" y="46" text-anchor="middle" class="axis-lbl">末位</text>
+
+              <text x="94" y="80" text-anchor="end" class="muted-lbl">前半段</text>
+              <text x="94" y="91" text-anchor="end" class="muted-lbl" style="font-size:9px">Self-Dec</text>
+              <rect x="102" y="65" width="424" height="30" rx="5" class="box-teal"/>
+              <text x="314" y="84" text-anchor="middle" class="hi-lbl">全长 10,000 token 编码 &rarr; 产出 1 份共享全局 KV</text>
+              <path d="M412,65 C436,56 452,48 465,45" stroke="var(--teal)" stroke-width="1.8" fill="none" marker-end="url(#yoco-kv)"/>
+
+              <!-- Divider -->
+              <line x1="14" y1="108" x2="526" y2="108" stroke="var(--border)" stroke-width="1"/>
+
+              <!-- Row 2: DeepSeek-V4.1-Flash -->
+              <text x="14" y="126" class="warn-lbl">DeepSeek-V4.1-Flash · Prefill（全局共享 + 末尾 128 位 SWA 重放）</text>
+              <text x="94" y="154" text-anchor="end" class="muted-lbl">后半段</text>
+              <text x="94" y="165" text-anchor="end" class="muted-lbl" style="font-size:9px">20 层解码器</text>
+              <rect x="102" y="139" width="290" height="30" rx="5" class="box-skip"/>
+              <text x="247" y="158" text-anchor="middle" class="muted-lbl">旧位置跳过解码器</text>
+              <rect x="402" y="139" width="124" height="30" rx="5" class="box-amber"/>
+              <text x="464" y="158" text-anchor="middle" class="warn-lbl">末尾 128 位重放 SWA</text>
+
+              <!-- Truncation boundary dashed line -->
+              <line x1="397" y1="135" x2="397" y2="177" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="3 2"/>
+              <text x="392" y="185" text-anchor="end" class="warn-lbl" style="font-size:10px">此处截断局部依赖</text>
+
+              <text x="94" y="206" text-anchor="end" class="muted-lbl">前半段</text>
+              <text x="94" y="217" text-anchor="end" class="muted-lbl" style="font-size:9px">20 层编码器</text>
+              <rect x="102" y="191" width="424" height="30" rx="5" class="box-teal"/>
+              <text x="314" y="210" text-anchor="middle" class="hi-lbl">全长 10,000 token 编码 &rarr; 末层投影共享全局 KV（890 B/tok）</text>
+              <path d="M464,191 V173" stroke="var(--teal)" stroke-width="1.8" fill="none" marker-end="url(#yoco-kv)"/>
+            </svg>
+            <figcaption>两图均展示 Prefill 阶段，沿 Transformer 习惯自下而上执行（先走下方前半段，再进上方后半段）。进入 Decode 逐字生成时，每个新 token 仍会走完全网。上行 YOCO 的后半段无逐层局部滑窗，旧位置走完前半段即可精确跳过后半段；下行 DeepSeek 解码器保留局部 SWA，故在 prefill 末尾重放最后 128 位并截断左边界依赖。</figcaption>
+          </figure>
+          <p>更狠的是跨请求的<strong>持久前缀缓存</strong>策略：部署观测发现，全局 KV 隔很久仍有前缀命中价值，而局部滑窗大多只在活跃会话的几分钟内有用。于是系统把全局 KV 长期持久化（HBM → 主机内存/SSD），编码器滑窗却只在主机内存暂留几分钟、过期直接扔掉。万一很久以后前缀命中而滑窗已过期，从命中前缀末尾有限重放算回来就行。这正是报告里另一个核心数字的来历：<strong>持久化 KV 占用降到 V4-Flash 的约 1/8</strong>。注意这里与前面的 1/4 分母不同：1/4 量的是长输入在卡上的全局 KV 足迹，1/8 量的是跨请求长期留存的持久化开销。</p>
+        </li>
+      </ol>
+
+      <h3 id="engram">3.4 Engram：能查表的事情，为什么还要算？</h3>
+      <p>DeepSeek-V4.1-Flash 里还藏着一块和主线严丝合缝的拼图：<strong><a href="https://arxiv.org/abs/2601.07372">Engram Conditional Memory（arXiv:2601.07372）</a></strong>，最早由 DeepSeek 与北大联合提出，在 V4.1-Flash 里挂在特定层上，包含约 <strong>196B</strong> 稀疏参数。</p>
+      <p>传统 Transformer 既当内存条又当 CPU：每次遇到常见词组、固定搭配或静态常识，都得靠前几层 Attention 和 FFN 现场把知识表示“重新算出来”。Engram 直接把这部分剥离出去：对局部 2/3/4-gram 做确定性哈希，从庞大的低精度学习式记忆表里稀疏查出对应向量，再经门控注入残差流。它拆开的是<strong>静态记忆与动态计算</strong>：让常见局部模式直接查表注入，用参数表容量和稀疏访存分担前层负担；实际能省多少算力，要在同等质量下对比主干尺寸，而非直接删掉原有分支。</p>
+      <p>更有意思的是，这条“静态参数表 + 确定性查表”路线在 2026 下半年迅速成了多家旗舰的共同选择。腾讯开源的 <strong><a href="https://huggingface.co/tencent/Hy4-flash">Hy4-flash</a></strong>（220B 总参 / 12B 激活）直接在模型卡里引入了 <strong>63.5B</strong> 参数的 Engram（2/3-gram，每阶 8 个哈希头）；Qwen 4 架构预览版 <strong><a href="https://huggingface.co/Qwen/Qwen3.8-Flash-Next">Qwen3.8-Flash-Next</a></strong>（<code>qwen4_exp</code>，125B 主干 / 6B 激活）也在第 2 层挂了 <strong>51B</strong> 的 <strong>N-gram Embedding</strong>。其中 2-gram 和 3-gram 各有 8 个哈希头，每头 2000 万个桶，单个位置只取 16 行。官方明确点出这类查找表比 MoE 更省计算，而且查表地址只依赖输入 token、天然适合 offload 到主机内存异步预取。</p>
+
+      <figure class="card" id="fig-engram">
+        <div class="card-head">
+          <div class="card-title"><span class="card-kicker">Fig 13</span>Engram 条件记忆：确定性哈希查表与门控注入</div>
+        </div>
+        <svg class="flow-svg" viewBox="0 0 552 238" role="img" aria-label="局部 token ID 序列经确定性多头哈希得到查表地址，静态参数表可放在主机内存异步预取。查出的向量经当前隐藏状态门控后加回残差流，主干 Attention 和 FFN 照常执行。">
+          <defs>
+            <marker id="engram-trunk" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="var(--muted)"/></marker>
+            <marker id="engram-memory" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="var(--teal)"/></marker>
+          </defs>
+
+          <text x="14" y="24" class="axis-lbl">条件记忆分支</text>
+          <rect x="14" y="42" width="115" height="46" rx="6" class="box"/>
+          <text x="71" y="61" text-anchor="middle">局部 token ID</text>
+          <text x="71" y="77" text-anchor="middle" class="muted-lbl">2/3/4-gram</text>
+          <rect x="157" y="42" width="133" height="46" rx="6" class="box-teal"/>
+          <text x="223" y="61" text-anchor="middle">确定性多头哈希</text>
+          <text x="223" y="77" text-anchor="middle" class="hi-lbl">地址可提前算</text>
+          <rect x="329" y="42" width="209" height="46" rx="6" class="box-teal"/>
+          <text x="434" y="61" text-anchor="middle">超大静态参数表</text>
+          <text x="434" y="77" text-anchor="middle" class="hi-lbl">可放主机内存异步预取</text>
+
+          <rect x="272" y="119" width="122" height="44" rx="6" class="box-hi"/>
+          <text x="333" y="138" text-anchor="middle">按门值调制向量</text>
+          <text x="333" y="153" text-anchor="middle" class="axis-lbl">门控注入</text>
+          <text x="454" y="131" text-anchor="end" class="hi-lbl">查出向量</text>
+          <text x="166" y="132" text-anchor="middle" class="muted-lbl">由 h 计算门值</text>
+          <g fill="none" stroke="var(--teal)" stroke-width="1.8" marker-end="url(#engram-memory)">
+            <path d="M129,65 H153"/>
+            <path d="M290,65 H325"/>
+            <path d="M466,88 V131 Q466,141 456,141 H398"/>
+            <path d="M333,163 V189"/>
+          </g>
+
+          <text x="14" y="173" class="axis-lbl">主干残差流</text>
+          <rect x="14" y="185" width="115" height="38" rx="6" class="box"/>
+          <text x="71" y="208" text-anchor="middle">当前隐藏状态 h</text>
+          <circle cx="333" cy="204" r="11" class="box-hi"/>
+          <text x="333" y="208" text-anchor="middle" class="axis-lbl">+</text>
+          <rect x="391" y="181" width="147" height="46" rx="6" class="box"/>
+          <text x="464" y="200" text-anchor="middle">Attention / FFN</text>
+          <text x="464" y="216" text-anchor="middle" class="muted-lbl">主干照常运行</text>
+          <g fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#engram-trunk)">
+            <path d="M108,185 V151 Q108,141 118,141 H268"/>
+            <path d="M129,204 H318"/>
+            <path d="M344,204 H387"/>
+          </g>
+        </svg>
+        <figcaption>查表地址只由局部 token ID 决定，所以可以提前发起读取。查出的向量由当前隐藏状态决定注入多少，并作为额外信息加到残差流，原有 Attention 和 FFN 继续执行。</figcaption>
+      </figure>
+
+      <h2 id="infra-boundary">四、底层统一：为什么 Infra 与架构的边界正在消失？</h2>
+      <p>回头看上面这七八种技术，有一个特别值得点破的分水岭：<strong>传统程序优化 vs 神经网络系统协同。</strong></p>
+      <p>传统编译器做公共子表达式消除或循环不变代码外提时，戴着一副铁镣铐：<strong>必须严格保持程序语义不变</strong>。你不能因为两处张量形状一样就强行合并，也不能觉得某段历史大概没用就随手截断。</p>
+      <p>但大模型架构师手里多了一个外挂：<strong>改完计算图之后，可以重新训练（或继续训练）让模型去适应新的信息流。</strong> YOCO 不是发现普通 Transformer 的第 25 层和第 35 层 KV 碰巧相等才去合并，而是主动把计算图改成只产一份 KV，再训模型学会只靠它干活；DeepSeek 也不是赌现成模型截断 128 滑窗不会掉点，而是在后训练里就把截断重放放进分布里训。</p>
+      <p>这也决定了未来的模型优化根本不能只盯着一个指标看。一次推理的真实耗时由计算、访存、跨卡通信与同步等待共同决定，而且工程上一直在拼命让它们彼此重叠；最终落到实际延迟上的，永远是没被盖住的那条关键路径。</p>
+
+      <p>到了硬件和系统层，至少有三笔账最容易按直觉算错：</p>
+      <ol>
+        <li><strong>参数存储复用 &ne; 显存带宽复用。</strong> Loop Transformer 只存一份循环层权重，显存容量省下来了，但巨型模型的权重根本塞不进 GPU 的片上 SRAM。decode 阶段本来就是典型的 memory-bandwidth bound（Roofline 模型左半边），循环每跑一圈，权重照样得重新从 HBM 搬进计算单元一次。减参数量不自动减访存带宽。
+          <figure class="card" id="fig-roofline" style="margin:1rem 0 0.9rem">
+            <div class="card-head">
+              <div class="card-title"><span class="card-kicker">Fig 14</span>交互式 Roofline 模型：为什么 Decode 阶段 Loop 重用权重 &ne; 省带宽</div>
+            </div>
+            <div class="calc-controls">
+              <div class="control-box">
+                <label><span>硬件平台</span><output id="rf-hw-spec">989 TFLOPS · 3.35 TB/s</output></label>
+                <div class="seg-pills" id="rf-hw-group" role="group" aria-label="选择 GPU 硬件平台">
+                  <button type="button" class="seg-btn" data-hw="a100">A100 80GB SXM</button>
+                  <button type="button" class="seg-btn active" data-hw="h100">H100 SXM</button>
+                  <button type="button" class="seg-btn" data-hw="b200">B200 SXM</button>
+                </div>
+              </div>
+              <div class="control-box">
+                <label><span>权重量化（W-only）</span><output id="rf-bw-out">2.0 B / 参</output></label>
+                <div class="seg-pills" id="rf-q-group" role="group" aria-label="选择权重量化位宽">
+                  <button type="button" class="seg-btn active" data-bytes="2">BF16 (2B)</button>
+                  <button type="button" class="seg-btn" data-bytes="1">W8A16 (1B)</button>
+                  <button type="button" class="seg-btn" data-bytes="0.5">W4A16 (0.5B)</button>
+                </div>
+              </div>
+              <div class="control-box">
+                <label for="rf-batch"><span>Decode 并发 Batch Size <i>B</i></span><output id="rf-batch-out">16 tokens</output></label>
+                <input id="rf-batch" type="range" min="0" max="10" step="1" value="4">
+              </div>
+              <div class="control-box">
+                <label for="rf-loop"><span>Loop 循环轮数 <i>K</i>（权重放不下 SRAM）</span><output id="rf-loop-out">2 遍</output></label>
+                <input id="rf-loop" type="range" min="1" max="4" step="1" value="2">
+              </div>
+            </div>
+
+            <svg class="roof-svg" viewBox="0 0 600 272" role="img" aria-label="交互式 Roofline 双对数坐标图：展示不同 GPU 平台、Batch Size、权重量化与 Loop 循环轮数下，Decode 位于访存受限斜坡与 Prefill 位于算力受限平台的位置对比">
+              <!-- Zone captions cleanly above plot area -->
+              <text id="rf-lbl-mem" x="237" y="16" text-anchor="middle" class="warn-lbl">访存带宽受限（Memory-Bound）</text>
+              <text id="rf-lbl-cmp" x="489" y="16" text-anchor="middle" class="hi-lbl">算力受限（Compute-Bound）</text>
+
+              <!-- Zone shading -->
+              <rect id="rf-zone-mem" x="64" y="26" width="346" height="196" fill="var(--amber-soft)" opacity="0.34"/>
+              <rect id="rf-zone-cmp" x="410" y="26" width="158" height="196" fill="var(--teal-soft)" opacity="0.34"/>
+
+              <!-- Horizontal log grid (P = 10, 100, 1000 TFLOPS; logY in [0.3, 3.85]) -->
+              <line x1="64" y1="183.4" x2="568" y2="183.4" class="grid-line"/>
+              <line x1="64" y1="128.1" x2="568" y2="128.1" class="grid-line"/>
+              <line x1="64" y1="72.9" x2="568" y2="72.9" class="grid-line"/>
+              <!-- Vertical log grid (I = 10, 100, 1000 FLOP/B; logX in [0, 3.7]) -->
+              <line x1="200.2" y1="26" x2="200.2" y2="222" class="grid-line"/>
+              <line x1="336.4" y1="26" x2="336.4" y2="222" class="grid-line"/>
+              <line x1="472.6" y1="26" x2="472.6" y2="222" class="grid-line"/>
+
+              <!-- Axes -->
+              <line x1="64" y1="222" x2="568" y2="222" class="axis-line"/>
+              <line x1="64" y1="26" x2="64" y2="222" class="axis-line"/>
+
+              <!-- Tick labels -->
+              <text x="58" y="187" text-anchor="end" class="muted-lbl">10</text>
+              <text x="58" y="132" text-anchor="end" class="muted-lbl">100</text>
+              <text x="58" y="76" text-anchor="end" class="muted-lbl">1000</text>
+              <text x="16" y="124" text-anchor="middle" class="muted-lbl" transform="rotate(-90 16 124)">可达算力（TFLOPS，对数）</text>
+
+              <text x="64" y="237" text-anchor="middle" class="muted-lbl">1</text>
+              <text x="200.2" y="237" text-anchor="middle" class="muted-lbl">10</text>
+              <text x="336.4" y="237" text-anchor="middle" class="muted-lbl">100</text>
+              <text x="472.6" y="237" text-anchor="middle" class="muted-lbl">1000</text>
+              <text x="316" y="258" text-anchor="middle" class="muted-lbl">算术强度 I = FLOPs / Byte（线性层近似 2B / b_w，对数）</text>
+
+              <!-- Ridge dashed line -->
+              <line id="rf-ridge-line" x1="400" y1="73" x2="400" y2="222" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="4 3"/>
+              <text id="rf-ridge-txt" x="394" y="214" text-anchor="end" class="muted-lbl">拐点 I* ≈ 295</text>
+
+              <!-- Roofline ceiling polyline -->
+              <path id="rf-roof-path" d="M64,209 L400,73 L568,73" fill="none" stroke="var(--text)" stroke-width="2.4" stroke-linejoin="round"/>
+              <circle id="rf-ridge-dot" cx="400" cy="73" r="3.5" fill="var(--text)"/>
+
+              <!-- Prefill reference point -->
+              <circle id="rf-prefill-dot" cx="514" cy="73" r="5" fill="var(--teal)" stroke="var(--surface)" stroke-width="1.6"/>
+              <text id="rf-prefill-lbl" x="514" y="61" text-anchor="middle" class="hi-lbl">Prefill (1024 tok)</text>
+
+              <!-- Decode operating point + drop line + crisp label card -->
+              <line id="rf-dec-vx" x1="228" y1="142" x2="228" y2="222" stroke="var(--amber)" stroke-width="1.3" stroke-dasharray="3 3"/>
+              <circle id="rf-dec-halo" cx="228" cy="142" r="10" fill="var(--amber)" opacity="0.22"/>
+              <circle id="rf-dec-dot" cx="228" cy="142" r="5.5" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.6"/>
+              <g id="rf-dec-card" transform="translate(240,148)">
+                <rect x="0" y="0" width="166" height="36" rx="6" fill="var(--surface)" fill-opacity="0.92" stroke="var(--border)" stroke-width="1"/>
+                <text id="rf-dec-lbl" x="8" y="14" class="warn-lbl">Decode (B=16)</text>
+                <text id="rf-dec-sub" x="8" y="29" class="muted-lbl">Loop ×2：I 不变，整批 ×2</text>
+              </g>
+            </svg>
+
+            <div class="calc-metrics">
+              <div class="metric-pill">
+                <span class="k">线性层算术强度 I（与 K 无关）</span>
+                <span class="v" id="rf-out-ai">16.0 FLOP/B</span>
+              </div>
+              <div class="metric-pill">
+                <span class="k">理论上限 / BF16 峰值</span>
+                <span class="v neg" id="rf-out-util">访存受限 · 5.4%</span>
+              </div>
+              <div class="metric-pill">
+                <span class="k">本步整批读取 / 每 token 均摊</span>
+                <span class="v" id="rf-out-traffic" style="font-size:1.02rem">2× 权重 · 0.125×/tok</span>
+              </div>
+            </div>
+            <figcaption>线性层简化 Roofline（按循环块权重流式重读估算，未计激活读写、KV 访存、反量化开销与通信）。把 <strong>Loop 轮数 K</strong> 从 1 拖到 4 可以看到：分子 FLOPs 和分母整批 HBM 读取量同时乘以 K，<strong>算术强度 I 原地不动</strong>，不会跨过拐点；只有增大并发 Batch B（摊薄每 token 权重读取）或压缩权重量化位宽，点才会向右爬升。</figcaption>
+          </figure>
+        </li>
+        <li><strong>“搬缓存”还是“就地重算”，要看关键路径和重叠。</strong> 拿个具体数量级算一笔：一份 <code>128 MiB</code> 的状态躺在远端或主机内存里，有效带宽 <code>16 GiB/s</code>，光传输就要约 <code>7.8 ms</code>。如果本地 <code>4 ms</code> 就能等价重算，且此刻正在关键路径上干等它，当然直接重算更划算；可如果这份传输能提前发起，完美藏进别的 <code>10 ms</code> 计算后面，临到用时数据已经到位，结论又立刻翻回来。<strong>少算多少 FLOPs、少搬多少字节、关键路径少等多久，是三本必须分开记的账。</strong></li>
+        <li><strong>优化到底切没切中瓶颈，光靠纸面推导经常猜错。</strong> <a href="https://arxiv.org/abs/2611.05150">ExactLoop（arXiv:2611.05150）</a> 专门量过 Ouro 在推理引擎里到底在等什么。在 RTX 5090 单请求下，把每 token 原本 6 次分开提交的 CUDA 图合并成 3 次，吞吐只有原来的 <strong>0.99×</strong>，几乎没动，说明该负载下瓶颈不在逐轮提交开销。另一组 GH200 同机对照里，把每 token 触发的大量细碎 GPU kernel 做保精度融合，单请求吞吐拉到 <strong>1.55×</strong>，8 并发拉到 <strong>1.59×</strong>（所测各并发档位 1.11–1.59×）。模型权重一字未改，瓶颈切对了和切偏了完全是两个世界。</li>
+      </ol>
+
+      <p>再往前看一步，当 <strong>token-level adaptive looping + MoE + 分级前缀缓存（HBM / RAM / SSD）+ Loop-Behind 异步补写 KV</strong> 全部叠进同一个线上系统时，vLLM、SGLang 这类推理引擎的形态也会跟着变。它不再是把固定形状的矩阵按部就班送进 GPU 的流水线，而会越来越像一个<strong>动态计算图调度器</strong>：</p>
+      <ul>
+        <li>同一个 batch 里，简单 token 跑 2 圈就想退出，难题 token 要跑 6 圈。如果不动态重拼 batch，早退出的槽位全被拖着空转，纸面省下的 4 圈线上一点没省；</li>
+        <li>多个 Loop 里的 MoE 路由、跨轮 KV 复用、滑窗近似重放与后台 KV 补写，都需要统一排进同一张关键路径图里调度。</li>
+      </ul>
+
+      <h2 id="three-questions">五、收尾：看新架构的三笔账</h2>
+      <p>绕了这么大一圈，从 GLM-5.4 为什么思考个没完，一路追到 Loop、MoE、AttnRes、HC/mHC/iHC、Recycler、YOCO、DeepSeek-V4.1 和 Engram。对我来说，以后再看到一篇主打“复用”“稀疏”或“零成本”的新架构论文，把下面三笔账顺一遍，大致就能看清它的取舍：</p>
+
+      <div class="callout">
+        <p class="callout-title">架构账本三问</p>
+        <ol>
+          <li><strong>复用的对象到底是谁？</strong> 是函数规则（Loop）、历史上下文表征（YOCO / CSA2）、深度中间特征（AttnRes），还是跨步连续状态（Recycler）？</li>
+          <li><strong>哪条计算图依赖真的断开了？</strong> 只是多给了一条信息或查表通路（如 AttnRes、Recycler、Engram），还是从算图上真正砍掉了原本必跑的分支，比如 YOCO 跳过旧位置后半段 prefill、MoE 跳过未选专家？</li>
+          <li><strong>省下来的那笔账，是不是当前硬件上的关键路径瓶颈？</strong> 省的如果是 FLOPs，代价却转成了 HBM 带宽、all-to-all 同步或 batch 长尾等待，线上照样变慢；反之，主动多花一点局部重算换掉冷缓存长期留存与搬运（SWA 有限重放），整体反而可能更快更省。</li>
+        </ol>
+      </div>
+
+      <p>说到底，我们最终想最大化的既不是参数量、也不是单次 FLOPs 利用率或纸面 token/s，而是<strong>给定硬件约束下，单位资源投入能换来的有效智能</strong>。一旦参数 <span class="math">&theta;</span>、计算图 <span class="math">&Gscr;</span> 和系统调度策略 <span class="math">&Sscr;</span> 变成联合优化变量，模型架构与 Infra 之间那条曾经泾渭分明的墙，也就真的拆掉了。</p>
+
+      <h2 id="references">参考资料</h2>
+      <div class="refs-group-title">Loop Transformer 与隐式推理</div>
+      <div class="refs-grid">
+        <div>Ouro: <a href="https://arxiv.org/abs/2510.25741">Scaling Latent Reasoning via Looped Language Models (arXiv:2510.25741)</a></div>
+        <div>Depth-&mu;P &amp; CompleteP: <a href="https://arxiv.org/abs/2310.02244">Tensor Programs VI (arXiv:2310.02244)</a> · <a href="https://arxiv.org/abs/2309.16620">Depthwise Hyperparameter Transfer (arXiv:2309.16620)</a> · <a href="https://arxiv.org/abs/2505.01618">CompleteP (arXiv:2505.01618)</a></div>
+        <div>Loop-&mu;P: <a href="https://arxiv.org/abs/2606.18524">Residual Scaling and Hyperparameter Transfer in Looped Transformers (arXiv:2606.18524)</a></div>
+        <div>GLM-5.4: <a href="https://z.ai/blog/glm-5.4?lang=en">Toward Generalized Coding with Our First Loop Transformer (Z.ai Blog)</a></div>
+        <div>Inkling 2 Mini: <a href="https://thinkingmachines.ai/news/inkling-2-mini/">Thinking Machines Lab Release Report</a> · <a href="https://huggingface.co/thinkingmachines/TML-d24-varloop-research">TML-d24-varloop-research</a></div>
+        <div>NVIDIA Dory: <a href="https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16">NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16 (Hugging Face)</a> · <a href="https://huggingface.co/collections/nvidia/nemotron-labs-dory">Official Collection</a></div>
+        <div>Loop Behind: <a href="https://huggingface.co/blog/XijieGong/loop-behind-rethinking-where-extra-loops-pay-off-i">Rethinking Where Extra Loops Pay Off in Looped Language Models (HF Blog)</a></div>
+        <div>ExactLoop: <a href="https://arxiv.org/abs/2611.05150">What Sets the Serving Speed of Looped Language Models? Measurements and Optimizations Graded by Exactness (arXiv:2611.05150)</a></div>
+        <div>Huginn &amp; MoR: <a href="https://arxiv.org/abs/2502.05171">Scaling up Test-Time Compute with Latent Reasoning (arXiv:2502.05171)</a> · <a href="https://arxiv.org/abs/2507.10524">Mixture-of-Recursions (arXiv:2507.10524)</a></div>
+        <div>Effort &amp; Bench Maxxing: <a href="https://platform.claude.com/docs/en/build-with-claude/effort">Anthropic Platform Docs — Effort Parameter</a> · <a href="https://unlap.ai/maxxbench/research/why-maxxbench/">MaxxBench Report (unlap.ai)</a> · <a href="https://zcode.z.ai/en/docs/qa">ZCode FAQ</a></div>
+        <div>MoE RL 路径对齐与序列级优化: <a href="https://arxiv.org/abs/2507.18071">GSPO (arXiv:2507.18071)</a> · <a href="https://arxiv.org/abs/2510.11370">Rollout Routing Replay / R3 (arXiv:2510.11370)</a></div>
+      </div>
+
+      <div class="refs-group-title">稀疏计算、信息流与 KV 架构协同</div>
+      <div class="refs-grid">
+        <div>DeepSeek-V3: <a href="https://arxiv.org/html/2412.19437v2">DeepSeek-V3 Technical Report (arXiv:2412.19437)</a></div>
+        <div>Attention Residuals: <a href="https://arxiv.org/pdf/2603.15031">Kimi Attention Residuals (arXiv:2603.15031)</a></div>
+        <div>Hyper-Connections 家族: <a href="https://arxiv.org/abs/2409.19606">Hyper-Connections (arXiv:2409.19606)</a> · <a href="https://arxiv.org/abs/2512.24880">mHC: Manifold-Constrained Hyper-Connections (arXiv:2512.24880)</a></div>
+        <div>Recycler: <a href="https://seed.bytedance.com/en/public_papers/1792932657675">Cost-Free Latent Reasoning via Hidden State Recycling (ByteDance Seed)</a></div>
+        <div>YOCO: <a href="https://papers.neurips.cc/paper_files/paper/2024/file/0df38cd13520747e1e64e5b123a78ef8-Paper-Conference.pdf">You Only Cache Once: Decoder-Decoder Architectures for Language Models (NeurIPS 2024)</a></div>
+        <div>DeepSeek-V4.1-Flash: <a href="https://arxiv.org/html/2609.19969v1">Technical Report (arXiv:2609.19969)</a> · <a href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/inference/config.json">Official Inference Config</a></div>
+        <div>Engram 与条件记忆: <a href="https://arxiv.org/abs/2601.07372">Conditional Memory via Scalable Lookup (arXiv:2601.07372)</a></div>
+        <div>业界落地（iHC / Engram / N-gram）: <a href="https://huggingface.co/tencent/Hy4-flash">Tencent Hy4-flash (Hugging Face)</a> · <a href="https://huggingface.co/Qwen/Qwen3.8-Flash-Next">Qwen3.8-Flash-Next (Hugging Face)</a></div>
+      </div>
+
+      <footer class="post-footer">
+        <span>Lastprismer · Built as plain HTML</span>
+        <a href="#top">回到顶部 ↑</a>
+      </footer>
+    </article>
+
+    <aside class="toc" aria-label="文章目录">
+      <h2>目录</h2>
+      <ul>
+        <li><a href="#three-loops">一、三种 Loop 与雷霆大思考</a></li>
+        <li><a href="#loop-transformer">二、Loop Transformer 的硬账</a></li>
+        <li class="sub"><a href="#how-to-loop">2.1 残差不炸与状态输入</a></li>
+        <li class="sub"><a href="#where-to-loop">2.2 全层 vs 中间层</a></li>
+        <li class="sub"><a href="#kv-and-stop">2.3 KV Cache 与停止策略</a></li>
+        <li class="sub"><a href="#loop-economics">2.4 四家对照与盈亏账</a></li>
+        <li class="sub"><a href="#loop-behind">2.5 Loop Behind 新发现</a></li>
+        <li><a href="#unified-graph">三、现代架构的计算图解耦</a></li>
+        <li class="sub"><a href="#moe">3.1 MoE 与 Loop 的对偶</a></li>
+        <li class="sub"><a href="#info-flow">3.2 AttnRes / mHC / Recycler</a></li>
+        <li class="sub"><a href="#yoco-deepseek">3.3 YOCO 与 DeepSeek-V4.1</a></li>
+        <li class="sub"><a href="#engram">3.4 Engram 条件记忆</a></li>
+        <li><a href="#infra-boundary">四、Infra 与架构的融合</a></li>
+        <li><a href="#three-questions">五、看新架构的三笔账</a></li>
+        <li><a href="#references">参考资料</a></li>
+      </ul>
+    </aside>
+  </div>
+
+  <script>
+    (() => {
+      // Loop compute break-even calculator
+      const mulEl = document.getElementById('flops-mul');
+      const dropEl = document.getElementById('len-drop');
+      const outMul = document.getElementById('out-mul');
+      const outDrop = document.getElementById('out-drop');
+      const outDelta = document.getElementById('out-delta');
+      const outRatio = document.getElementById('out-ratio');
+      const outBreak = document.getElementById('out-break');
+      const barLoop = document.getElementById('bar-loop');
+      const barLoopTxt = document.getElementById('bar-loop-txt');
+
+      function updateCalc() {
+        const m = parseFloat(mulEl.value);
+        const d = parseFloat(dropEl.value) / 100;
+        const ratio = m * (1 - d);
+        const deltaPct = (ratio - 1) * 100;
+        const breakEvenPct = (1 - 1 / m) * 100;
+
+        outMul.textContent = m.toFixed(2) + '×';
+        outDrop.textContent = Math.round(d * 100) + '%';
+        outRatio.textContent = ratio.toFixed(2) + '×';
+        outBreak.textContent = breakEvenPct.toFixed(1) + '%';
+
+        const sign = deltaPct > 0.05 ? '+' : '';
+        outDelta.textContent = sign + deltaPct.toFixed(1) + '%';
+        outDelta.className = 'v ' + (deltaPct > 0.05 ? 'neg' : 'pos');
+
+        const widthPct = Math.min(100, Math.max(8, ratio * 40));
+        barLoop.style.width = widthPct.toFixed(1) + '%';
+        barLoop.className = 'bar-fill ' + (deltaPct > 0.05 ? 'loop-up' : 'loop-down');
+        barLoopTxt.textContent = ratio.toFixed(2) + '×';
+      }
+
+      if (mulEl && dropEl) {
+        mulEl.addEventListener('input', updateCalc);
+        dropEl.addEventListener('input', updateCalc);
+        updateCalc();
+      }
+
+      // Interactive Roofline Model (Fig 14)
+      const rfHwGroup = document.getElementById('rf-hw-group');
+      const rfQGroup = document.getElementById('rf-q-group');
+      const rfBatchEl = document.getElementById('rf-batch');
+      const rfLoopEl = document.getElementById('rf-loop');
+      if (rfHwGroup && rfQGroup && rfBatchEl && rfLoopEl) {
+        const HW = {
+          a100: { name: 'A100 80GB SXM', peak: 312, bw: 2.04 },
+          h100: { name: 'H100 SXM', peak: 989, bw: 3.35 },
+          b200: { name: 'B200 SXM', peak: 2250, bw: 8.00 }
+        };
+        let curHw = 'h100';
+        let curBytes = 2;
+
+        const X0 = 64, X1 = 568, Y0 = 26, Y1 = 222;
+        const LOG_X_MIN = 0, LOG_X_MAX = 3.7;
+        const LOG_Y_MIN = 0.3, LOG_Y_MAX = 3.85;
+        const mapX = v => X0 + (X1 - X0) * (Math.log10(Math.max(1, Math.min(5011, v))) - LOG_X_MIN) / (LOG_X_MAX - LOG_X_MIN);
+        const mapY = v => Y1 - (Y1 - Y0) * (Math.log10(Math.max(2, Math.min(7079, v))) - LOG_Y_MIN) / (LOG_Y_MAX - LOG_Y_MIN);
+
+        const el = id => document.getElementById(id);
+
+        function fmtPerTok(val) {
+          if (val >= 1) return val.toFixed(val % 1 === 0 ? 0 : 2) + '×';
+          if (val >= 0.01) return parseFloat(val.toFixed(3)) + '×';
+          return val.toFixed(4) + '×';
+        }
+
+        function updateRoofline() {
+          const hw = HW[curHw];
+          const batch = Math.pow(2, parseInt(rfBatchEl.value, 10));
+          const loops = parseInt(rfLoopEl.value, 10);
+          const ridgeI = hw.peak / hw.bw;
+          const ai = (2 * batch) / curBytes;
+          const perf = Math.min(hw.peak, hw.bw * ai);
+          const utilPct = (perf / hw.peak) * 100;
+          const memBound = ai < ridgeI;
+
+          el('rf-hw-spec').textContent = `${hw.peak} TFLOPS · ${hw.bw.toFixed(2)} TB/s`;
+          el('rf-bw-out').textContent = `${curBytes.toFixed(1)} B / 参`;
+          el('rf-batch-out').textContent = `${batch} token${batch > 1 ? 's' : ''}`;
+          el('rf-loop-out').textContent = `${loops} 遍`;
+
+          const rx = mapX(ridgeI);
+          const ry = mapY(hw.peak);
+          const yStart = mapY(hw.bw * 1);
+
+          el('rf-zone-mem').setAttribute('width', (rx - X0).toFixed(1));
+          el('rf-zone-cmp').setAttribute('x', rx.toFixed(1));
+          el('rf-zone-cmp').setAttribute('width', (X1 - rx).toFixed(1));
+          el('rf-lbl-mem').setAttribute('x', ((X0 + rx) / 2).toFixed(1));
+          el('rf-lbl-cmp').setAttribute('x', ((rx + X1) / 2).toFixed(1));
+
+          el('rf-ridge-line').setAttribute('x1', rx.toFixed(1));
+          el('rf-ridge-line').setAttribute('x2', rx.toFixed(1));
+          el('rf-ridge-line').setAttribute('y1', ry.toFixed(1));
+          el('rf-ridge-txt').setAttribute('x', (rx - 6).toFixed(1));
+          el('rf-ridge-txt').textContent = `拐点 I* ≈ ${Math.round(ridgeI)}`;
+
+          el('rf-roof-path').setAttribute('d', `M${X0},${yStart.toFixed(1)} L${rx.toFixed(1)},${ry.toFixed(1)} L${X1},${ry.toFixed(1)}`);
+          el('rf-ridge-dot').setAttribute('cx', rx.toFixed(1));
+          el('rf-ridge-dot').setAttribute('cy', ry.toFixed(1));
+
+          // Prefill reference dot (1024-token prompt) using exact same intensity mapping
+          const prefillI = (2 * 1024) / curBytes;
+          const px = mapX(prefillI);
+          const py = mapY(Math.min(hw.peak, hw.bw * prefillI));
+          el('rf-prefill-dot').setAttribute('cx', px.toFixed(1));
+          el('rf-prefill-dot').setAttribute('cy', py.toFixed(1));
+          el('rf-prefill-lbl').setAttribute('x', Math.min(px, X1 - 46).toFixed(1));
+          el('rf-prefill-lbl').setAttribute('y', (py - 11).toFixed(1));
+
+          // Decode operating dot
+          const dx = mapX(ai);
+          const dy = mapY(perf);
+          const col = memBound ? 'var(--amber)' : 'var(--teal)';
+          el('rf-dec-vx').setAttribute('x1', dx.toFixed(1));
+          el('rf-dec-vx').setAttribute('x2', dx.toFixed(1));
+          el('rf-dec-vx').setAttribute('y1', dy.toFixed(1));
+          el('rf-dec-vx').setAttribute('stroke', col);
+          el('rf-dec-halo').setAttribute('cx', dx.toFixed(1));
+          el('rf-dec-halo').setAttribute('cy', dy.toFixed(1));
+          el('rf-dec-halo').setAttribute('r', (7 + loops * 2).toString());
+          el('rf-dec-halo').setAttribute('fill', col);
+          el('rf-dec-dot').setAttribute('cx', dx.toFixed(1));
+          el('rf-dec-dot').setAttribute('cy', dy.toFixed(1));
+          el('rf-dec-dot').setAttribute('fill', col);
+
+          // Crisp floating card placement: always avoids slope, ceiling, and edges
+          const CARD_W = 166, CARD_H = 36;
+          let cx, cy;
+          if (memBound) {
+            if (dy < 168) {
+              cx = Math.min(dx + 14, X1 - CARD_W - 6);
+              cy = dy + 8;
+            } else {
+              cx = Math.max(X0 + 8, dx + 14);
+              cy = Math.min(dy - CARD_H - 12, Y1 - CARD_H - 10);
+            }
+          } else {
+            cx = Math.max(rx + 8, Math.min(dx - CARD_W / 2, X1 - CARD_W - 6));
+            cy = dy + 16;
+          }
+          el('rf-dec-card').setAttribute('transform', `translate(${cx.toFixed(1)},${cy.toFixed(1)})`);
+          const decLbl = el('rf-dec-lbl');
+          const decSub = el('rf-dec-sub');
+          decLbl.setAttribute('class', memBound ? 'warn-lbl' : 'hi-lbl');
+          decLbl.textContent = `Decode (B=${batch})`;
+          decSub.textContent = loops === 1 ? `无循环：整批读 1× 权重` : `Loop ×${loops}：I 不变，整批 ×${loops}`;
+
+          // Metrics
+          el('rf-out-ai').textContent = `${ai >= 100 ? Math.round(ai) : ai.toFixed(1)} FLOP/B`;
+          const utilEl = el('rf-out-util');
+          utilEl.textContent = memBound ? `访存受限 · ${utilPct.toFixed(1)}%` : `算力受限 · 100%`;
+          utilEl.className = 'v ' + (memBound ? 'neg' : 'pos');
+          el('rf-out-traffic').textContent = `${loops}× 权重 · ${fmtPerTok(loops / batch)}/tok`;
+        }
+
+        rfHwGroup.addEventListener('click', e => {
+          const btn = e.target.closest('button[data-hw]');
+          if (!btn) return;
+          curHw = btn.dataset.hw;
+          rfHwGroup.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+          updateRoofline();
+        });
+        rfQGroup.addEventListener('click', e => {
+          const btn = e.target.closest('button[data-bytes]');
+          if (!btn) return;
+          curBytes = parseFloat(btn.dataset.bytes);
+          rfQGroup.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+          updateRoofline();
+        });
+        rfBatchEl.addEventListener('input', updateRoofline);
+        rfLoopEl.addEventListener('input', updateRoofline);
+        updateRoofline();
+      }
+
+      // Active TOC highlight on scroll
+      const tocLinks = Array.from(document.querySelectorAll('aside.toc a'));
+      const targets = tocLinks
+        .map(a => document.querySelector(a.getAttribute('href')))
+        .filter(Boolean);
+
+      if ('IntersectionObserver' in window && targets.length) {
+        const io = new IntersectionObserver(entries => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              const id = '#' + entry.target.id;
+              tocLinks.forEach(a => a.classList.toggle('active', a.getAttribute('href') === id));
+            }
+          }
+        }, { rootMargin: '-12% 0px -75% 0px' });
+        targets.forEach(el => io.observe(el));
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="从 Loop Transformer 重新走红，看 MoE、AttnRes、mHC、Recycler、YOCO、DeepSeek-V4.1 与 Engram 如何拆解标准 Transformer 的绑定关系。">
   <title>计算、存储与通信之间的交换 · Lastprismer</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous" onload="window.__renderAllMath && window.__renderAllMath()"></script>
   <style>
     :root {
       color-scheme: light dark;
@@ -244,7 +246,7 @@
     }
     blockquote p:last-child { margin-bottom: 0; }
 
-    /* Math formatting (zero CDN dependency) */
+    /* Math formatting (KaTeX with pure-HTML fallback) */
     .eq {
       margin: 1.15rem 0 1.25rem;
       padding: 0.85rem 1.15rem;
@@ -253,16 +255,19 @@
       background: var(--surface);
       overflow-x: auto;
       text-align: center;
-      font-family: "STIX Two Math", "Cambria Math", "Times New Roman", Georgia, serif;
+      font-family: "STIX Two Math", "Times New Roman", Georgia, serif;
       font-size: 1.08rem;
       line-height: 1.75;
     }
     .eq.left { text-align: left; }
+    .eq .katex-display { margin: 0; }
+    .eq .katex { font-size: 1.05em; }
     .math {
-      font-family: "STIX Two Math", "Cambria Math", "Times New Roman", Georgia, serif;
+      font-family: "STIX Two Math", "Times New Roman", Georgia, serif;
       white-space: nowrap;
     }
-    .eq i, .math i { font-style: italic; }
+    .math .katex { font-size: 1.04em; }
+    .eq i, .math i { font-style: italic; padding-right: 0.04em; }
     .eq sub, .eq sup, .math sub, .math sup {
       font-size: 0.72em;
       line-height: 0;
@@ -848,16 +853,16 @@
         </li>
       </ol>
       <p>理想状态下，推理期策略应当把这三笔预算打通联合调度：</p>
-      <div class="eq"><i>&pi;</i>(<i>a</i><sub><i>t</i></sub>, <i>k</i><sub><i>t</i></sub>, <i>b</i><sub><i>t</i></sub> &mid; <i>h</i><sub><i>t</i></sub>)</div>
-      <p>其中 <span class="math"><i>a</i><sub><i>t</i></sub></span> 是这一步的动作与工具交互（Agent Loop），<span class="math"><i>b</i><sub><i>t</i></sub></span> 是分配给当前步的显式思考预算（Reasoning Loop），<span class="math"><i>k</i><sub><i>t</i></sub></span> 则是单 token 的隐式循环轮数（Latent Loop）。目前公开可见的生产系统刚把前两项接上粗粒度旋钮，第三项才刚打开架构接口。先把“显式与多轮停不下来”和“隐式多算几遍”彻底剥离之后，我们才能看清 Loop Transformer 本身到底在做一笔怎样的账。</p>
+      <div class="eq" data-tex="\pi(a_t, k_t, b_t \mid h_t)"><i>&pi;</i>(<i>a</i><sub><i>t</i></sub>, <i>k</i><sub><i>t</i></sub>, <i>b</i><sub><i>t</i></sub> &mid; <i>h</i><sub><i>t</i></sub>)</div>
+      <p>其中 <span class="math" data-tex="a_t"><i>a</i><sub><i>t</i></sub></span> 是这一步的动作与工具交互（Agent Loop），<span class="math" data-tex="b_t"><i>b</i><sub><i>t</i></sub></span> 是分配给当前步的显式思考预算（Reasoning Loop），<span class="math" data-tex="k_t"><i>k</i><sub><i>t</i></sub></span> 则是单 token 的隐式循环轮数（Latent Loop）。目前公开可见的生产系统刚把前两项接上粗粒度旋钮，第三项才刚打开架构接口。先把“显式与多轮停不下来”和“隐式多算几遍”彻底剥离之后，我们才能看清 Loop Transformer 本身到底在做一笔怎样的账。</p>
 
       <h2 id="loop-transformer">二、Loop Transformer：同一组权重跑多遍，到底卡在哪？</h2>
-      <p>普通 Transformer 的 <span class="math"><i>L</i></span> 层是依次调用 <span class="math"><i>L</i></span> 套独立参数：</p>
-      <div class="eq"><i>h</i><sub><i>L</i></sub> = <i>f</i><sub><i>L</i></sub> &compfn; <i>f</i><sub><i>L</i>&minus;1</sub> &compfn; &hellip; &compfn; <i>f</i><sub>1</sub>(<i>x</i>)</div>
-      <p>Looped Transformer 则把核心层块抽成一个共享函数 <span class="math"><i>F</i><sub>&theta;</sub></span>，前后配可选的 Prelude <span class="math"><i>P</i></span> 与 Coda <span class="math"><i>C</i></span>，让状态沿深度反复迭代：</p>
-      <div class="eq"><i>h</i><sub>0</sub> = <i>P</i>(<i>x</i>), &emsp; <i>h</i><sub><i>k</i>+1</sub> = <i>F</i><sub>&theta;</sub>(<i>h</i><sub><i>k</i></sub>), &emsp; <i>y</i> = <i>C</i>(<i>h</i><sub><i>K</i></sub>)</div>
+      <p>普通 Transformer 的 <span class="math" data-tex="L"><i>L</i></span> 层是依次调用 <span class="math" data-tex="L"><i>L</i></span> 套独立参数：</p>
+      <div class="eq" data-tex="h_L = f_L \circ f_{L-1} \circ \dots \circ f_1(x)"><i>h</i><sub><i>L</i></sub> = <i>f</i><sub><i>L</i></sub> &compfn; <i>f</i><sub><i>L</i>&minus;1</sub> &compfn; &hellip; &compfn; <i>f</i><sub>1</sub>(<i>x</i>)</div>
+      <p>Looped Transformer 则把核心层块抽成一个共享函数 <span class="math" data-tex="F_\theta"><i>F</i><sub>&theta;</sub></span>，前后配可选的 Prelude <span class="math" data-tex="P"><i>P</i></span> 与 Coda <span class="math" data-tex="C"><i>C</i></span>，让状态沿深度反复迭代：</p>
+      <div class="eq" data-tex="h_0 = P(x), \quad h_{k+1} = F_\theta(h_k), \quad y = C(h_K)"><i>h</i><sub>0</sub> = <i>P</i>(<i>x</i>), &emsp; <i>h</i><sub><i>k</i>+1</sub> = <i>F</i><sub>&theta;</sub>(<i>h</i><sub><i>k</i></sub>), &emsp; <i>y</i> = <i>C</i>(<i>h</i><sub><i>K</i></sub>)</div>
 
-      <p>把 <code>C(B(A(x)))</code> 换成 <code>F(F(F(x)))</code>，一个常被问到的问题是：同一套权重刚算过，再送进去一遍还能算出什么？核心在于：<strong>复用的是变换规则（权重），不是计算结果（激活）。</strong> 第二遍送进 <span class="math"><i>F</i><sub>&theta;</sub></span> 的是已经更新过的 <span class="math"><i>h</i><sub>1</sub></span>，就像牛顿法求平方根 <span class="math"><i>x</i><sub><i>k</i>+1</sub> = (<i>x</i><sub><i>k</i></sub> + <i>a</i>/<i>x</i><sub><i>k</i></sub>)/2</span>，规则纹丝不动，每次把上一步估计值喂回去，结果仍会继续收敛。</p>
+      <p>把 <code>C(B(A(x)))</code> 换成 <code>F(F(F(x)))</code>，一个常被问到的问题是：同一套权重刚算过，再送进去一遍还能算出什么？核心在于：<strong>复用的是变换规则（权重），不是计算结果（激活）。</strong> 第二遍送进 <span class="math" data-tex="F_\theta"><i>F</i><sub>&theta;</sub></span> 的是已经更新过的 <span class="math" data-tex="h_1"><i>h</i><sub>1</sub></span>，就像牛顿法求平方根 <span class="math" data-tex="x_{k+1} = (x_k + a/x_k)/2"><i>x</i><sub><i>k</i>+1</sub> = (<i>x</i><sub><i>k</i></sub> + <i>a</i>/<i>x</i><sub><i>k</i></sub>)/2</span>，规则纹丝不动，每次把上一步估计值喂回去，结果仍会继续收敛。</p>
 
       <p>从这个视角看，大模型现在有三条相对独立的 scaling 轴。其中后两者同属 <strong>Test-time Scaling</strong>，只是把多花的计算分别放进了显式 token 和隐式深度：</p>
       <ul>
@@ -958,8 +963,8 @@
       <p>不过，想把这么简单的公式跑进万亿 token 预训练和百万上下文线上推理，真正在工程上卡脖子的有四道关。</p>
 
       <h3 id="how-to-loop">2.1 How to loop：残差不炸，以及状态怎么喂回去</h3>
-      <p>拿现成普通 Transformer 直接把中间几层 <code>for _ in range(3)</code> 跑三遍，往往会直接崩掉。原因很直接：在独立层网络里，初始化时各层的残差增量 <span class="math">&Delta;<i>h</i><sub><i>l</i></sub> = <i>F</i><sub><i>l</i></sub>(<i>h</i><sub><i>l</i></sub>)</span> 近似不相关，不加缩放时累积范数按 <span class="math">&radic;<i>L</i></span> 增长。因此 <a href="https://arxiv.org/abs/2310.02244">Depth-&mu;P</a>（亦见 <a href="https://arxiv.org/abs/2309.16620">Bordelon et al.</a>）用 <span class="math">1/&radic;<i>L</i></span> 缩放残差分支，把总范数压回与深度无关的常数 <span class="math">&Theta;(1)</span>。</p>
-      <p>但在共享权重的循环网络里，跨循环的残差增量保持正相关。<span class="math"><i>L</i></span> 层循环 <span class="math"><i>N</i></span> 遍不加缩放时，累积范数会按 <span class="math"><i>N</i>&radic;<i>L</i></span> <strong>线性爆炸</strong>；即便把它当成 <span class="math"><i>NL</i></span> 层独立网络错套 <span class="math">1/&radic;(<i>NL</i>)</span>，累积范数依然会按 <span class="math">&radic;<i>N</i></span> 漂移。</p>
+      <p>拿现成普通 Transformer 直接把中间几层 <code>for _ in range(3)</code> 跑三遍，往往会直接崩掉。原因很直接：在独立层网络里，初始化时各层的残差增量 <span class="math" data-tex="\Delta h_l = F_l(h_l)">&Delta;<i>h</i><sub><i>l</i></sub> = <i>F</i><sub><i>l</i></sub>(<i>h</i><sub><i>l</i></sub>)</span> 近似不相关，不加缩放时累积范数按 <span class="math" data-tex="\sqrt{L}">&radic;<i>L</i></span> 增长。因此 <a href="https://arxiv.org/abs/2310.02244">Depth-&mu;P</a>（亦见 <a href="https://arxiv.org/abs/2309.16620">Bordelon et al.</a>）用 <span class="math" data-tex="1/\sqrt{L}">1/&radic;<i>L</i></span> 缩放残差分支，把总范数压回与深度无关的常数 <span class="math" data-tex="\Theta(1)">&Theta;(1)</span>。</p>
+      <p>但在共享权重的循环网络里，跨循环的残差增量保持正相关。<span class="math" data-tex="L"><i>L</i></span> 层循环 <span class="math" data-tex="N"><i>N</i></span> 遍不加缩放时，累积范数会按 <span class="math" data-tex="N\sqrt{L}"><i>N</i>&radic;<i>L</i></span> <strong>线性爆炸</strong>；即便把它当成 <span class="math" data-tex="NL"><i>NL</i></span> 层独立网络错套 <span class="math" data-tex="1/\sqrt{NL}">1/&radic;(<i>NL</i>)</span>，累积范数依然会按 <span class="math" data-tex="\sqrt{N}">&radic;<i>N</i></span> 漂移。</p>
 
       <figure class="card">
         <div class="card-head">
@@ -1002,14 +1007,14 @@
 
       <p>近期三条代表路线分别给出了不同解法：</p>
       <ul>
-        <li><strong>Loop-&mu;P（字节等，<a href="https://arxiv.org/abs/2606.18524">arXiv:2606.18524</a>）</strong>：从理论上把层间方差与跨循环相关性拆开。对包含 <span class="math"><i>L</i></span> 个独立层、循环 <span class="math"><i>N</i></span> 遍的网络，它将残差分支按 <span class="math">&epsilon; = <i>c</i> / (<i>N</i>&radic;<i>L</i>)</span> 缩放；当 <span class="math"><i>N</i> = 1</span> 时严格退化回 Depth-&mu;P，两者共同稳在 <span class="math">&Theta;(1)</span>。这样不仅稳住前向，还能让小 loop count 调出来的学习率直接迁移到高循环数，论文一路验证到了 <span class="math"><i>N</i> = 8</span>、384 执行层。
-          <p>顺带一提，深度参数化本身仍在演化。NeurIPS 2025 的 <a href="https://arxiv.org/abs/2505.01618">CompleteP</a> 指出，为避免深层分支退化成局部线性修正，现代深网络可能更适合 <span class="math">1/<i>L</i></span> 而非 <span class="math">1/&radic;<i>L</i></span> 缩放，这类规则正逐步进入 OLMo-core 等训练框架。</p>
+        <li><strong>Loop-&mu;P（字节等，<a href="https://arxiv.org/abs/2606.18524">arXiv:2606.18524</a>）</strong>：从理论上把层间方差与跨循环相关性拆开。对包含 <span class="math" data-tex="L"><i>L</i></span> 个独立层、循环 <span class="math" data-tex="N"><i>N</i></span> 遍的网络，它将残差分支按 <span class="math" data-tex="\epsilon = c / (N\sqrt{L})">&epsilon; = <i>c</i> / (<i>N</i>&radic;<i>L</i>)</span> 缩放；当 <span class="math" data-tex="N = 1"><i>N</i> = 1</span> 时严格退化回 Depth-&mu;P，两者共同稳在 <span class="math" data-tex="\Theta(1)">&Theta;(1)</span>。这样不仅稳住前向，还能让小 loop count 调出来的学习率直接迁移到高循环数，论文一路验证到了 <span class="math" data-tex="N = 8"><i>N</i> = 8</span>、384 执行层。
+          <p>顺带一提，深度参数化本身仍在演化。NeurIPS 2025 的 <a href="https://arxiv.org/abs/2505.01618">CompleteP</a> 指出，为避免深层分支退化成局部线性修正，现代深网络可能更适合 <span class="math" data-tex="1/L">1/<i>L</i></span> 而非 <span class="math" data-tex="1/\sqrt{L}">1/&radic;<i>L</i></span> 缩放，这类规则正逐步进入 OLMo-core 等训练框架。</p>
         </li>
         <li><strong>Gated Progressive Update（<a href="https://z.ai/blog/glm-5.4?lang=en">GLM-5.4</a>）</strong>：智谱没有从零预训练，而是把已经训好的 750B GLM-5 Base 拿来做存量改造。为了避免直接覆盖 hidden state 撑爆激活范数，每轮循环出口加了一个 per-token 门控，控制本轮增量写入 residual stream 的比例：
-          <div class="eq"><i>h&#771;</i><sub><i>k</i></sub> = <i>F</i><sub>&theta;</sub>(<i>h</i><sub><i>k</i>&minus;1</sub>), &emsp; <i>h</i><sub><i>k</i></sub> = <i>h</i><sub><i>k</i>&minus;1</sub> + <i>g</i><sub><i>k</i></sub>(<i>h</i><sub><i>k</i>&minus;1</sub>)(<i>h&#771;</i><sub><i>k</i></sub> &minus; <i>h</i><sub><i>k</i>&minus;1</sub>)</div>
+          <div class="eq" data-tex="\tilde{h}_k = F_\theta(h_{k-1}), \quad h_k = h_{k-1} + g_k(h_{k-1})(\tilde{h}_k - h_{k-1})"><i>h&#771;</i><sub><i>k</i></sub> = <i>F</i><sub>&theta;</sub>(<i>h</i><sub><i>k</i>&minus;1</sub>), &emsp; <i>h</i><sub><i>k</i></sub> = <i>h</i><sub><i>k</i>&minus;1</sub> + <i>g</i><sub><i>k</i></sub>(<i>h</i><sub><i>k</i>&minus;1</sub>)(<i>h&#771;</i><sub><i>k</i></sub> &minus; <i>h</i><sub><i>k</i>&minus;1</sub>)</div>
           训完后两个 pass 出现了自然分工：第一遍写入保守、偏重汇总全局上下文，第二遍门控开大、做深度精修。注意，<strong>这和 Ouro 的 early-exit gate 完全不是一回事</strong>：Ouro 的门决定“还要不要接着算”，GLM-5.4 目前是固定两遍，门控决定“算完的结果写进去多少”。</li>
-        <li><strong>Prelude 重注入 + AttnRes（<a href="https://thinkingmachines.ai/news/inkling-2-mini/">Inkling 2 Mini</a>）</strong>：反复在同一个 <span class="math"><i>h</i><sub><i>k</i></sub></span> 上原地修改，越往后越容易把初始输入特征冲淡。Thinking Machines 的做法是每一轮循环都重新注入 Prelude（前 6 层）的输出，同时通过门控接收上一轮中间块传来的 message，再配合 Attention Residuals 混合早先各块输出：
-          <div class="eq"><i>h</i><sub><i>k</i>+1</sub> = <i>F</i><sub>&theta;</sub>(<i>P</i>(<i>x</i>), <i>m</i><sub><i>k</i></sub>)</div>
+        <li><strong>Prelude 重注入 + AttnRes（<a href="https://thinkingmachines.ai/news/inkling-2-mini/">Inkling 2 Mini</a>）</strong>：反复在同一个 <span class="math" data-tex="h_k"><i>h</i><sub><i>k</i></sub></span> 上原地修改，越往后越容易把初始输入特征冲淡。Thinking Machines 的做法是每一轮循环都重新注入 Prelude（前 6 层）的输出，同时通过门控接收上一轮中间块传来的 message，再配合 Attention Residuals 混合早先各块输出：
+          <div class="eq" data-tex="h_{k+1} = F_\theta(P(x), m_k)"><i>h</i><sub><i>k</i>+1</sub> = <i>F</i><sub>&theta;</sub>(<i>P</i>(<i>x</i>), <i>m</i><sub><i>k</i></sub>)</div>
         </li>
       </ul>
 
@@ -1019,7 +1024,7 @@
       <ul>
         <li><strong>GLM-5.4</strong>：<code>26 + 28×2 + 24</code>（78 物理层 → 106 执行深度，+35.9%）；</li>
         <li><strong>Inkling 2 Mini</strong>：<code>6 + 12×3 + 6</code>（24 物理层 → 48 执行深度）；</li>
-        <li><strong>NVIDIA <a href="https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16">Dory 1.0 4B</a></strong>：NVIDIA Nemotron Labs 2026 年 10 月开源的 4B 弹性深度循环模型，基于 nGPT 主干与混合 SWA、原生 NVFP4 预训练。结构是 <code>8 输入层 + 20 共享中间层×K + 8 输出层</code>，推理时可动态调节循环次数 <span class="math"><i>K</i> &isin; [1, 4]</span>。</li>
+        <li><strong>NVIDIA <a href="https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16">Dory 1.0 4B</a></strong>：NVIDIA Nemotron Labs 2026 年 10 月开源的 4B 弹性深度循环模型，基于 nGPT 主干与混合 SWA、原生 NVFP4 预训练。结构是 <code>8 输入层 + 20 共享中间层×K + 8 输出层</code>，推理时可动态调节循环次数 <span class="math" data-tex="K \in [1, 4]"><i>K</i> &isin; [1, 4]</span>。</li>
       </ul>
 
       <figure class="card tab-group">
@@ -1242,8 +1247,8 @@
 
       <h3 id="kv-and-stop">2.3 KV Cache 膨胀与自适应停止（以及 RL 的暗坑）</h3>
       <p>Loop Transformer 最容易被低估的成本在 KV Cache。对同一层 Attention：</p>
-      <div class="eq"><i>K</i><sup>(1)</sup> = <i>W</i><sub><i>K</i></sub><i>h</i><sup>(1)</sup>, &emsp; <i>K</i><sup>(2)</sup> = <i>W</i><sub><i>K</i></sub><i>h</i><sup>(2)</sup></div>
-      <p>权重 <span class="math"><i>W</i><sub><i>K</i></sub></span> 确实共用，但输入 hidden state 变了，<span class="math"><i>K</i><sup>(1)</sup> &ne; <i>K</i><sup>(2)</sup></span>。<strong>共享权重既不自动共享激活，也不自动共享 KV Cache。</strong> 朴素实现下循环 4 遍就得存 4 份 KV，放进百万上下文直接显存爆炸。</p>
+      <div class="eq" data-tex="K^{(1)} = W_K h^{(1)}, \quad K^{(2)} = W_K h^{(2)}"><i>K</i><sup>(1)</sup> = <i>W</i><sub><i>K</i></sub><i>h</i><sup>(1)</sup>, &emsp; <i>K</i><sup>(2)</sup> = <i>W</i><sub><i>K</i></sub><i>h</i><sup>(2)</sup></div>
+      <p>权重 <span class="math" data-tex="W_K"><i>W</i><sub><i>K</i></sub></span> 确实共用，但输入 hidden state 变了，<span class="math" data-tex="K^{(1)} \neq K^{(2)}"><i>K</i><sup>(1)</sup> &ne; <i>K</i><sup>(2)</sup></span>。<strong>共享权重既不自动共享激活，也不自动共享 KV Cache。</strong> 朴素实现下循环 4 遍就得存 4 份 KV，放进百万上下文直接显存爆炸。</p>
       <p>Ouro 表 14 专门测过跨轮共享 KV 的后果：prefill 阶段强行共享，GSM8K 直接暴跌十多分；但 decode 阶段只保留<strong>最后一轮</strong>的 KV，GSM8K 仅从 <strong>78.92</strong> 微微滑到 <strong>78.85</strong>；换成只留第一轮则直接崩到 <strong>18.73</strong>。连“留哪一轮”都能决定生死。</p>
       <p>工程界顺着这个特性走出了两条很实用的路：</p>
       <ul>
@@ -1252,8 +1257,8 @@
       </ul>
 
       <p>至于 <strong>When to stop（自适应深度）</strong>，目前反而是最没解决好的一环。Ouro 在每轮挂一个退出门，用带均匀先验 KL 正则的损失防止训练早期直接塌缩到某一固定深度：</p>
-      <div class="eq">&Lscr; = &sum;<sub><i>k</i>=1..<i>K</i></sub> <i>q</i><sub><i>k</i></sub> &Lscr;<sub>NTP</sub><sup>(<i>k</i>)</sup> + &beta; <i>D</i><sub>KL</sub>(<i>q</i> &Vert; <i>U</i>)</div>
-      <p>但到了 RL 阶段（DAPO / GRPO），Ouro 踩进了一个极具启发性的深坑：<strong>rollout-training 计算图深度不一致。</strong> 假如推理端对某个 token 实际跑了 4 轮才采样出 <span class="math"><i>a</i><sub><i>t</i></sub> ~ &pi;<sub>&theta;</sub><sup>(4)</sup>(&middot;&mid;<i>h</i><sub><i>t</i></sub>)</span>，训练端算 loss 时退出门却判它第 2 轮就该停，再拿 <span class="math">log &pi;<sub>&theta;</sub><sup>(2)</sup>(<i>a</i><sub><i>t</i></sub>&mid;<i>h</i><sub><i>t</i></sub>)</span> 去更新梯度，这两者根本不是同一个 policy。这意味着未来真要做 token-level adaptive-depth RL，rollout 引擎不仅要记录 token logprob，还得把每个 token 的实际循环深度一起存下来对齐。</p>
+      <div class="eq" data-tex="\mathcal{L} = \sum_{k=1}^{K} q_k \mathcal{L}_{\mathrm{NTP}}^{(k)} + \beta D_{\mathrm{KL}}(q \Vert U)">&Lscr; = &sum;<sub><i>k</i>=1..<i>K</i></sub> <i>q</i><sub><i>k</i></sub> &Lscr;<sub>NTP</sub><sup>(<i>k</i>)</sup> + &beta; <i>D</i><sub>KL</sub>(<i>q</i> &Vert; <i>U</i>)</div>
+      <p>但到了 RL 阶段（DAPO / GRPO），Ouro 踩进了一个极具启发性的深坑：<strong>rollout-training 计算图深度不一致。</strong> 假如推理端对某个 token 实际跑了 4 轮才采样出 <span class="math" data-tex="a_t \sim \pi_\theta^{(4)}(\cdot \mid h_t)"><i>a</i><sub><i>t</i></sub> ~ &pi;<sub>&theta;</sub><sup>(4)</sup>(&middot;&mid;<i>h</i><sub><i>t</i></sub>)</span>，训练端算 loss 时退出门却判它第 2 轮就该停，再拿 <span class="math" data-tex="\log \pi_\theta^{(2)}(a_t \mid h_t)">log &pi;<sub>&theta;</sub><sup>(2)</sup>(<i>a</i><sub><i>t</i></sub>&mid;<i>h</i><sub><i>t</i></sub>)</span> 去更新梯度，这两者根本不是同一个 policy。这意味着未来真要做 token-level adaptive-depth RL，rollout 引擎不仅要记录 token logprob，还得把每个 token 的实际循环深度一起存下来对齐。</p>
       <p>这个坑其实和 MoE 做 RL 时遇到的“专家路由翻转”是精确的横向/纵向对偶，也正好呼应后文 3.1 节的 MoE–Loop 对偶关系。MoE 界已经走出两条解法：一类是像 <a href="https://arxiv.org/abs/2510.11370">Rollout Routing Replay（R3，arXiv:2510.11370）</a> 那样，把推理端选中的离散路径原样回放到训练端，对应到 Loop 上就是纵向的 Depth Replay；另一类是 Qwen 团队的 <a href="https://arxiv.org/abs/2507.18071">GSPO（arXiv:2507.18071）</a>，把重要性采样和裁剪从 token 级改到序列级，用整条序列均摊局部路径翻转的方差。</p>
       <p>目前公开文献还没见到把类 GSPO 算法直接用于动态深度 Loop RL 的系统实证。考虑到 Loop 退出深度变化还会经由历史 KV 向后续 token 级联放大（见下文 2.5 节），未来很可能得把序列级优化与 Depth Replay 结合起来用……如果 GRPO / PPO 这套策略梯度范式仍在 Agentic RL 的场景下发光发热的话。</p>
 
@@ -1375,14 +1380,14 @@
       </div>
 
       <p>看到“输出长度全线缩短”，很容易产生一个错觉：Loop 省算力了。忽略 prefill、attention 随长度的二次项与系统开销，总生成 FLOPs 比例近似是：</p>
-      <div class="eq">
+      <div class="eq" data-tex="\frac{C_{\mathrm{loop}}}{C_{\mathrm{normal}}} \approx \frac{F_{\mathrm{loop}}}{F_{\mathrm{normal}}} \cdot \frac{T_{\mathrm{loop}}}{T_{\mathrm{normal}}}">
         <span class="frac"><span><i>C</i><sub>loop</sub></span><span><i>C</i><sub>normal</sub></span></span>
         &approx;
         <span class="frac"><span><i>F</i><sub>loop</sub></span><span><i>F</i><sub>normal</sub></span></span>
         &middot;
         <span class="frac"><span><i>T</i><sub>loop</sub></span><span><i>T</i><sub>normal</sub></span></span>
       </div>
-      <p>其中 <span class="math"><i>C</i></span> 是回答一道题的总生成计算量，<span class="math"><i>F</i></span> 是每生成 1 个 token 的单步计算量，<span class="math"><i>T</i></span> 是最终生成的输出 token 长度，等式两侧写的都是 Loop 模型相对普通模型的<strong>比值</strong>。</p>
+      <p>其中 <span class="math" data-tex="C"><i>C</i></span> 是回答一道题的总生成计算量，<span class="math" data-tex="F"><i>F</i></span> 是每生成 1 个 token 的单步计算量，<span class="math" data-tex="T"><i>T</i></span> 是最终生成的输出 token 长度，等式两侧写的都是 Loop 模型相对普通模型的<strong>比值</strong>。</p>
       <p>拿 GLM-5.4 执行深度增加 35.9%（单步约 1.36×）估算：输出至少缩减 <strong>26.5%</strong> 才能打平；若只缩减 12%，总算力反而上升约 <strong>19.7%</strong>。何况实际使用中观察到，线上 GLM-5.4 对比上一代旗舰 GLM-5.3 的输出长度往往不降反增。</p>
 
       <figure class="card" id="calc-card">
@@ -1433,7 +1438,7 @@
       <h3 id="loop-behind">2.5 一个反直觉的新发现：Loop Behind</h3>
       <p>就在 GLM-5.4 发布后一天（11 月 24 日），清华研究者 Xijie Gong 等直接拿 NVIDIA 开源的 <strong>Dory 1.0 4B</strong> 做了组解剖实验，发表了 <a href="https://huggingface.co/blog/XijieGong/loop-behind-rethinking-where-extra-loops-pay-off-i">Loop Behind</a>，问了一个几乎所有人都忽略的问题：</p>
       <blockquote><p>额外循环带来的分数增益，到底来自“当前 token 多算了一遍”，还是来自“之前 token 多算一遍后留下的更深 KV Cache”？</p></blockquote>
-      <p>在正常 2 遍循环解码（默认逐轮缓存）下，历史 token 第 1 遍产出浅层 <span class="math">KV<sub>1</sub></span>，第 2 遍产出更深加工的 <span class="math">KV<sub>2</sub></span>，后续 token 逐轮读取对应深度的历史 KV。作者把“历史 token 留在 Cache 里的是深层还是浅层 KV”和“当前 token 自己跑几遍再吐字”解耦成三组实验，在 12 个 benchmark 上测出的平均增益（相对 1 遍基线）非常惊人：</p>
+      <p>在正常 2 遍循环解码（默认逐轮缓存）下，历史 token 第 1 遍产出浅层 <span class="math" data-tex="\mathrm{KV}_1">KV<sub>1</sub></span>，第 2 遍产出更深加工的 <span class="math" data-tex="\mathrm{KV}_2">KV<sub>2</sub></span>，后续 token 逐轮读取对应深度的历史 KV。作者把“历史 token 留在 Cache 里的是深层还是浅层 KV”和“当前 token 自己跑几遍再吐字”解耦成三组实验，在 12 个 benchmark 上测出的平均增益（相对 1 遍基线）非常惊人：</p>
 
       <figure class="card">
         <div class="card-head">
@@ -1462,16 +1467,16 @@
       <p>这直接把 Loop 从纯算法问题推进了推理系统调度：既然当前 token 跑一遍就能拿到几乎全部质量，完全可以先吐字（readout），再在下一步把上一位置没跑完的第二遍与新位置的第一遍拼进同一批并行补算，也就是论文提出的 <em>Loop-Behind Decoding</em>。作者在扩展验证里还对比了另两款模型：在 <strong>Huginn-0125</strong> 上同样复现了深层历史 KV 的主导优势，但在 <strong>Ouro-1.4B</strong> 上跨轮读取直接失效。虽然不能直接外推到 GLM 或 Inkling，但它至少提醒我们：连“Loop 为什么有效”这件事，学界都还没摸透。</p>
 
       <h2 id="unified-graph">三、视野拉开：现代架构都在拆解同一套绑定关系</h2>
-      <p>把 Loop 放到更大的版图里，回头看标准 PreNorm Decoder-only Transformer。令 <span class="math"><i>h</i><sub>&ell;,<i>t</i></sub></span> 表示位置 <span class="math"><i>t</i></span> 经过第 <span class="math">&ell;</span> 层（<span class="math">&ell; = 1, &hellip;, <i>L</i></span>）后的残差流状态，一次增量解码写成：</p>
-      <div class="eq"><i>h</i>&prime;<sub>&ell;,<i>t</i></sub> = <i>h</i><sub>&ell;&minus;1,<i>t</i></sub> + <span class="op">Attn</span><sub>&ell;</sub>(<span class="op">Norm</span>(<i>h</i><sub>&ell;&minus;1,<i>t</i></sub>), <span class="op">KV</span><sub>&ell;,&lt;<i>t</i></sub>), &emsp; <i>h</i><sub>&ell;,<i>t</i></sub> = <i>h</i>&prime;<sub>&ell;,<i>t</i></sub> + <span class="op">FFN</span><sub>&ell;</sub>(<span class="op">Norm</span>(<i>h</i>&prime;<sub>&ell;,<i>t</i></sub>))</div>
-      <p>其中 <span class="math"><span class="op">KV</span><sub>&ell;,&lt;<i>t</i></sub></span> 存着历史位置的键值。本层 Attention 从当前输入投影出 <span class="math"><i>Q</i>, <i>K</i>, <i>V</i></span>，用当前 <span class="math"><i>Q</i></span> 读取截至位置 <span class="math"><i>t</i></span> 的键值，并把当前 <span class="math"><i>K</i>, <i>V</i></span> 写进缓存留给后续位置。</p>
+      <p>把 Loop 放到更大的版图里，回头看标准 PreNorm Decoder-only Transformer。令 <span class="math" data-tex="h_{\ell,t}"><i>h</i><sub>&ell;,<i>t</i></sub></span> 表示位置 <span class="math" data-tex="t"><i>t</i></span> 经过第 <span class="math" data-tex="\ell">&ell;</span> 层（<span class="math" data-tex="\ell = 1, \dots, L">&ell; = 1, &hellip;, <i>L</i></span>）后的残差流状态，一次增量解码写成：</p>
+      <div class="eq" data-tex="h&#x27;_{\ell,t} = h_{\ell-1,t} + \operatorname{Attn}_\ell\!\big(\operatorname{Norm}(h_{\ell-1,t}),\, \mathrm{KV}_{\ell,&lt;t}\big), \quad h_{\ell,t} = h&#x27;_{\ell,t} + \operatorname{FFN}_\ell\!\big(\operatorname{Norm}(h&#x27;_{\ell,t})\big)"><i>h</i>&prime;<sub>&ell;,<i>t</i></sub> = <i>h</i><sub>&ell;&minus;1,<i>t</i></sub> + <span class="op">Attn</span><sub>&ell;</sub>(<span class="op">Norm</span>(<i>h</i><sub>&ell;&minus;1,<i>t</i></sub>), <span class="op">KV</span><sub>&ell;,&lt;<i>t</i></sub>), &emsp; <i>h</i><sub>&ell;,<i>t</i></sub> = <i>h</i>&prime;<sub>&ell;,<i>t</i></sub> + <span class="op">FFN</span><sub>&ell;</sub>(<span class="op">Norm</span>(<i>h</i>&prime;<sub>&ell;,<i>t</i></sub>))</div>
+      <p>其中 <span class="math" data-tex="\mathrm{KV}_{\ell,&lt;t}"><span class="op">KV</span><sub>&ell;,&lt;<i>t</i></sub></span> 存着历史位置的键值。本层 Attention 从当前输入投影出 <span class="math" data-tex="Q, K, V"><i>Q</i>, <i>K</i>, <i>V</i></span>，用当前 <span class="math" data-tex="Q"><i>Q</i></span> 读取截至位置 <span class="math" data-tex="t"><i>t</i></span> 的键值，并把当前 <span class="math" data-tex="K, V"><i>K</i>, <i>V</i></span> 写进缓存留给后续位置。</p>
       <p>这套今天最常见的经典写法，其实默认把五件事焊死在了一起：</p>
       <ol>
         <li><strong>层号与权重</strong>：有多少层独立权重，就严格跑多少层计算，每个位置依序走一遍；</li>
         <li><strong>位置与 FFN</strong>：同一层所有 token 都经过完全相同的稠密 FFN 参数；</li>
         <li><strong>层号与 KV</strong>：每层 Attention 各自生产并维护一份本层的历史 KV Cache；</li>
         <li><strong>深度与残差流</strong>：跨层只走一条残差流，每层更新以固定系数 1 等权相加；</li>
-        <li><strong>跨步状态传递</strong>：生成下一步时从采样出的离散 token embedding 起步，能通过 Attention 回读历史 KV，但上一步顶层状态 <span class="math"><i>h</i><sub><i>L</i>,<i>t</i></sub></span> 没有直连到下一步输入 <span class="math"><i>h</i><sub>0,<i>t</i>+1</sub></span>。</li>
+        <li><strong>跨步状态传递</strong>：生成下一步时从采样出的离散 token embedding 起步，能通过 Attention 回读历史 KV，但上一步顶层状态 <span class="math" data-tex="h_{L,t}"><i>h</i><sub><i>L</i>,<i>t</i></sub></span> 没有直连到下一步输入 <span class="math" data-tex="h_{0,t+1}"><i>h</i><sub>0,<i>t</i>+1</sub></span>。</li>
       </ol>
 
       <figure class="card">
@@ -1597,12 +1602,12 @@
       <p>这些都不是神经网络的数学公理，只是最规整的默认计算图写法。与其生造一套抽象原语，不如直接对着上面的方程和结构图，把所有新架构拆成<strong>两类值</strong>和<strong>三个问题</strong>来看。</p>
       <p>两类值的边界只看一条：<strong>值从哪里来。</strong></p>
       <ul>
-        <li><strong>静态参数 <span class="math">&Theta;</span></strong>：训练完成后固定下来、跨请求共享，包括 Attention/FFN 权重、MoE 专家权重，以及 Engram 这类可学习查找表。它的存储账只看参数或表本身的规模。</li>
-        <li><strong>运行时状态</strong>：本次前向动态算出来的张量，包括残差流 <span class="math"><i>h</i><sub>&ell;,<i>t</i></sub></span>、浅层中间特征和各层 KV Cache。它的生命周期取决于谁还要读它：浅层特征通常只留给同一位置的后续层，历史 KV 则要留给后续位置。哪怕某段前缀 KV 被持久化到主机内存或 SSD 跨请求复用，它本质上仍是具体前缀在前向里算出的状态，容量账仍按“前缀 × 位置 × 层数”来算。</li>
+        <li><strong>静态参数 <span class="math" data-tex="\Theta">&Theta;</span></strong>：训练完成后固定下来、跨请求共享，包括 Attention/FFN 权重、MoE 专家权重，以及 Engram 这类可学习查找表。它的存储账只看参数或表本身的规模。</li>
+        <li><strong>运行时状态</strong>：本次前向动态算出来的张量，包括残差流 <span class="math" data-tex="h_{\ell,t}"><i>h</i><sub>&ell;,<i>t</i></sub></span>、浅层中间特征和各层 KV Cache。它的生命周期取决于谁还要读它：浅层特征通常只留给同一位置的后续层，历史 KV 则要留给后续位置。哪怕某段前缀 KV 被持久化到主机内存或 SSD 跨请求复用，它本质上仍是具体前缀在前向里算出的状态，容量账仍按“前缀 × 位置 × 层数”来算。</li>
       </ul>
       <p>分清这两类值之后，看任何一种新架构，只需要沿着图追问三件事：</p>
       <ul>
-        <li><strong>这次调用用哪组静态参数 <span class="math">&Theta;</span>？</strong></li>
+        <li><strong>这次调用用哪组静态参数 <span class="math" data-tex="\Theta">&Theta;</span>？</strong></li>
         <li><strong>它消费和保留哪些运行时状态？</strong></li>
         <li><strong>沿这些依赖，哪些计算必须先完成？</strong></li>
       </ul>
@@ -1622,7 +1627,7 @@
           <tbody>
             <tr>
               <td><strong>Loop Transformer</strong></td>
-              <td>多个执行深度复用同一组层权重，每轮承接上一轮更新后的 <span class="math"><i>h</i></span></td>
+              <td>多个执行深度复用同一组层权重，每轮承接上一轮更新后的 <span class="math" data-tex="h"><i>h</i></span></td>
               <td>给定执行深度，独立权重更少</td>
               <td>给定权重多跑一轮即多一段串行计算；权重需反复从 HBM 重读，跨轮 KV 能否复用看具体设计</td>
             </tr>
@@ -1646,13 +1651,13 @@
             </tr>
             <tr>
               <td><strong>Recycler</strong></td>
-              <td>新增 <span class="math"><i>h</i><sub><i>L</i>,<i>t</i></sub> &rarr; <i>h</i><sub>0,<i>t</i>+1</sub></span> 直通边，经轻量适配器加到下一步 embedding</td>
+              <td>新增 <span class="math" data-tex="h_{L,t} \to h_{0,t+1}"><i>h</i><sub><i>L</i>,<i>t</i></sub> &rarr; <i>h</i><sub>0,<i>t</i>+1</sub></span> 直通边，经轻量适配器加到下一步 embedding</td>
               <td>下一 token 在底层即可拿到上一步连续表征</td>
               <td>Decode 几乎零延迟；训练与 prefill 若精确执行会退化成串行，需两遍错位前向近似</td>
             </tr>
             <tr>
               <td><strong>YOCO / CED / CSA2</strong></td>
-              <td>后半段各层保留独立 <span class="math"><i>Q</i></span>，统一读取前半段产出的共享全局 KV；CSA2 进一步分层复用 Top-K 索引</td>
+              <td>后半段各层保留独立 <span class="math" data-tex="Q"><i>Q</i></span>，统一读取前半段产出的共享全局 KV；CSA2 进一步分层复用 Top-K 索引</td>
               <td>全局 KV 份数大减；YOCO 可精确跳过旧位置后半段 prefill，CSA2 复用索引层省去候选打分</td>
               <td>后半段共享历史表达受限于编码器出口；V4.1-Flash 解码器局部滑窗需靠末尾 128 位有限重放近似恢复</td>
             </tr>
@@ -1670,11 +1675,11 @@
 
       <h3 id="moe">3.1 MoE：与 Loop 恰好形成对偶</h3>
       <p>如果说 Loop 是在<strong>纵向</strong>用计算换参数容量，MoE 就是在<strong>横向</strong>用参数容量换单 token FLOPs。路由器按当前 hidden state 给一组 FFN 专家打分，只挑 Top-K 执行：</p>
-      <div class="eq"><i>y</i> = &sum;<sub><i>i</i> &isin; TopK(<i>g</i>(<i>x</i>))</sub> <i>w</i><sub><i>i</i></sub> <i>E</i><sub><i>i</i></sub>(<i>x</i>)</div>
+      <div class="eq" data-tex="y = \sum_{i \in \operatorname{TopK}(g(x))} w_i E_i(x)"><i>y</i> = &sum;<sub><i>i</i> &isin; TopK(<i>g</i>(<i>x</i>))</sub> <i>w</i><sub><i>i</i></sub> <i>E</i><sub><i>i</i></sub>(<i>x</i>)</div>
       <p><a href="https://arxiv.org/html/2412.19437v2#S2.SS1.SSS2">DeepSeek-V3</a> 把这一维度拉到 671B 总参、单 token 激活 37B：前 3 层用稠密 FFN，后 58 个 MoE 层每层在 256 个路由专家里选 8 个，再加 1 个共享专家。</p>
       <p>但这里最容易把账算错：没选中的 248 个专家确实免掉了 FFN 乘法，它们的权重依然得稳稳躺在集群的 GPU 显存里。一旦专家跨卡分布，计算就立刻变成了<strong>通信问题</strong>：当前卡必须把 token 的激活发到持有目标专家的卡上，算完再回收，也就是专家并行里的 all-to-all。</p>
       <p>算力省下来了，只要热点专家把某一张卡打爆，或者跨卡传输盖不住计算，整批请求照样干等。这就是为什么 DeepSeek-V3 技术报告要单独为 prefill 和 decode 设计完全不同的专家放置和通信重叠策略。单看 <code>671B / 37B</code> 这个比值，推不出线上延迟。</p>
-      <p>而把 MoE 和 Loop 叠在一起时（如 Inkling 2 Mini），两根正交旋钮还会产生一个很漂亮的副产物：<strong>同一个 token 在不同循环轮次里拿到的状态不同，路由器完全可以把它送进不同的专家组合</strong>，比如 <span class="math"><i>E</i><sub>3</sub> &rarr; <i>E</i><sub>7</sub> &rarr; <i>E</i><sub>12</sub></span>。哪怕权重表共用，实际走过的子网络路径依然每圈不同。</p>
+      <p>而把 MoE 和 Loop 叠在一起时（如 Inkling 2 Mini），两根正交旋钮还会产生一个很漂亮的副产物：<strong>同一个 token 在不同循环轮次里拿到的状态不同，路由器完全可以把它送进不同的专家组合</strong>，比如 <span class="math" data-tex="E_3 \to E_7 \to E_{12}"><i>E</i><sub>3</sub> &rarr; <i>E</i><sub>7</sub> &rarr; <i>E</i><sub>12</sub></span>。哪怕权重表共用，实际走过的子网络路径依然每圈不同。</p>
 
       <figure class="card" id="fig-moe">
         <div class="card-head">
@@ -1731,7 +1736,7 @@
       <p>这一组技术<strong>都不直接跳过计算</strong>，它们花的是少量额外存储与访存，买的是更直接的信息通路。</p>
       <ul>
         <li><strong>Attention Residuals（Kimi，<a href="https://arxiv.org/pdf/2603.15031">arXiv:2603.15031</a>）</strong>
-          <p>标准 PreNorm 残差不断把每层更新等权累加：<span class="math"><i>h</i><sub><i>l</i></sub> = <i>x</i> + &sum;<sub><i>i</i>&lt;<i>l</i></sub> <i>F</i><sub><i>i</i></sub>(<i>h</i><sub><i>i</i></sub>)</span>。即便有 RMSNorm，它归一化的也只是送进分支的输入，而非残差主干本身。主干范数越滚越大，浅层线索会被糊成一团，后层固定尺度的更新也越来越难推动主干方向，这就是 <a href="https://arxiv.org/abs/2502.05795">Curse of Depth</a> 现象。AttnRes 把 Self-Attention 的思想搬到了<strong>深度方向</strong>：让后面的子层拿一个学出来的查询向量，对同一 token 较浅层的输出做 softmax 加权检索：<span class="math"><i>h</i><sub><i>l</i></sub> = &sum;<sub><i>i</i>&lt;<i>l</i></sub> &alpha;<sub><i>i</i>&rarr;<i>l</i></sub> <i>v</i><sub><i>i</i></sub></span>。</p>
+          <p>标准 PreNorm 残差不断把每层更新等权累加：<span class="math" data-tex="h_l = x + \sum_{i&lt;l} F_i(h_i)"><i>h</i><sub><i>l</i></sub> = <i>x</i> + &sum;<sub><i>i</i>&lt;<i>l</i></sub> <i>F</i><sub><i>i</i></sub>(<i>h</i><sub><i>i</i></sub>)</span>。即便有 RMSNorm，它归一化的也只是送进分支的输入，而非残差主干本身。主干范数越滚越大，浅层线索会被糊成一团，后层固定尺度的更新也越来越难推动主干方向，这就是 <a href="https://arxiv.org/abs/2502.05795">Curse of Depth</a> 现象。AttnRes 把 Self-Attention 的思想搬到了<strong>深度方向</strong>：让后面的子层拿一个学出来的查询向量，对同一 token 较浅层的输出做 softmax 加权检索：<span class="math" data-tex="h_l = \sum_{i&lt;l} \alpha_{i \to l} v_i"><i>h</i><sub><i>l</i></sub> = &sum;<sub><i>i</i>&lt;<i>l</i></sub> &alpha;<sub><i>i</i>&rarr;<i>l</i></sub> <i>v</i><sub><i>i</i></sub></span>。</p>
           <p>由于权重非负且之和固定为 1（凸组合），Full AttnRes 保证聚合向量的范数不会超过历史输出里的最大值，顺带吸收了一部分残差膨胀问题。不过真要保留所有单层输出，显存和流水线跨卡通信都吃不消，所以落地通常用 <strong>Block AttnRes</strong>。它在块内累加连续几层，只保留块摘要参与跨块注意力。深度超参迁移仍要单独考虑。服务时已完成的块不再变化，可以批量读一次同时服务后续多个查询。在 48B 总参 / 3B 激活的 Kimi Linear 对照实验（表 3）中，GPQA-Diamond 从 <strong>36.9 提到 44.4</strong>，MMLU-Pro 保持在 52.2。</p>
           <figure class="card" id="fig-attnres">
             <div class="card-head">
@@ -1843,9 +1848,9 @@
           </figure>
         </li>
         <li><strong>Recycler（字节 Seed，<a href="https://seed.bytedance.com/en/public_papers/1792932657675">Recycler 论文主页</a>）</strong>
-          <p>把视角从“同一 token 跨层”切到“相邻 token 跨步”。普通自回归生成完一个 token，顶层算出的高维 hidden state <span class="math"><i>h</i><sub><i>t</i></sub></span> 会被采样成一个离散 token ID，下一步又得老老实实从词表查静态 embedding 起步。历史 KV 虽然还能通过 Attention 读取，但顶层到下一步底层之间并没有直通线。Recycler 多接了一根轻量残差线，把 <span class="math"><i>h</i><sub><i>t</i></sub></span> 归一化后过一个线性变换，直接加到下一 token 的 embedding 上：</p>
-          <div class="eq"><i>x</i><sub><i>t</i>+1</sub> = <i>E</i>(<i>a</i><sub><i>t</i></sub>) + <span class="op">Adapter</span>(<i>h</i><sub><i>t</i></sub>)</div>
-          <p>论文标题敢叫 <em>Cost-Free</em>，是因为逐字 decode 本来就要等上一步算完，顺手拿现成的 <span class="math"><i>h</i><sub><i>t</i></sub></span> 几乎零额外延迟，常规 KV Cache 大小也不变。<strong>真正贵在训练和 prefill</strong>：如果强求位置 <span class="math"><i>t</i></span> 必须等位置 <span class="math"><i>t</i>&minus;1</span> 走到顶层，整个序列并行就彻底退化成 RNN。作者的工程折中很巧妙，叫<strong>两遍并行错位近似</strong>：第一遍正常并行跑完全序列拿到各位置顶层 <span class="math"><i>h</i><sup>(1)</sup></span>，第二遍把 <span class="math"><i>h</i><sup>(1)</sup></span> 整体右移一格喂给相邻位置再并行跑一次。预训练算力约翻倍，推理 prefill 则可选一遍或两遍，随后都进入同样的逐 token 反馈 decode。表 1 的 22 项评测均值里，常规基线 <strong>62.9</strong>；对同一份两遍 SFT 权重，prompt 只跑一遍 prefill 做到 <strong>63.9</strong>，跑两遍做到 <strong>66.7</strong>（若 SFT 阶段也只配一遍，则为 65.3）。</p>
+          <p>把视角从“同一 token 跨层”切到“相邻 token 跨步”。普通自回归生成完一个 token，顶层算出的高维 hidden state <span class="math" data-tex="h_t"><i>h</i><sub><i>t</i></sub></span> 会被采样成一个离散 token ID，下一步又得老老实实从词表查静态 embedding 起步。历史 KV 虽然还能通过 Attention 读取，但顶层到下一步底层之间并没有直通线。Recycler 多接了一根轻量残差线，把 <span class="math" data-tex="h_t"><i>h</i><sub><i>t</i></sub></span> 归一化后过一个线性变换，直接加到下一 token 的 embedding 上：</p>
+          <div class="eq" data-tex="x_{t+1} = E(a_t) + \operatorname{Adapter}(h_t)"><i>x</i><sub><i>t</i>+1</sub> = <i>E</i>(<i>a</i><sub><i>t</i></sub>) + <span class="op">Adapter</span>(<i>h</i><sub><i>t</i></sub>)</div>
+          <p>论文标题敢叫 <em>Cost-Free</em>，是因为逐字 decode 本来就要等上一步算完，顺手拿现成的 <span class="math" data-tex="h_t"><i>h</i><sub><i>t</i></sub></span> 几乎零额外延迟，常规 KV Cache 大小也不变。<strong>真正贵在训练和 prefill</strong>：如果强求位置 <span class="math" data-tex="t"><i>t</i></span> 必须等位置 <span class="math" data-tex="t-1"><i>t</i>&minus;1</span> 走到顶层，整个序列并行就彻底退化成 RNN。作者的工程折中很巧妙，叫<strong>两遍并行错位近似</strong>：第一遍正常并行跑完全序列拿到各位置顶层 <span class="math" data-tex="h^{(1)}"><i>h</i><sup>(1)</sup></span>，第二遍把 <span class="math" data-tex="h^{(1)}"><i>h</i><sup>(1)</sup></span> 整体右移一格喂给相邻位置再并行跑一次。预训练算力约翻倍，推理 prefill 则可选一遍或两遍，随后都进入同样的逐 token 反馈 decode。表 1 的 22 项评测均值里，常规基线 <strong>62.9</strong>；对同一份两遍 SFT 权重，prompt 只跑一遍 prefill 做到 <strong>63.9</strong>，跑两遍做到 <strong>66.7</strong>（若 SFT 阶段也只配一遍，则为 65.3）。</p>
           <figure class="card" id="fig-recycler">
             <div class="card-head">
               <div class="card-title"><span class="card-kicker">Fig 11</span>Recycler：跨 token 顶层连续状态直通</div>
@@ -1883,7 +1888,7 @@
               <text x="208" y="156" text-anchor="middle" class="axis-lbl">连续状态直通</text>
               <text x="208" y="173" text-anchor="middle" class="muted-lbl">(Norm + Linear)</text>
             </svg>
-            <figcaption>箭头跨过 token 边界，从上一步顶层 <span class="math"><i>h</i><sub><i>t</i></sub></span> 直接连到下一步底层输入。Decode 阶段几乎零额外延迟。训练用两遍并行错位近似，推理 prefill 可选一遍或两遍。</figcaption>
+            <figcaption>箭头跨过 token 边界，从上一步顶层 <span class="math" data-tex="h_t"><i>h</i><sub><i>t</i></sub></span> 直接连到下一步底层输入。Decode 阶段几乎零额外延迟。训练用两遍并行错位近似，推理 prefill 可选一遍或两遍。</figcaption>
           </figure>
         </li>
       </ul>
@@ -2049,9 +2054,9 @@
       <p>但大模型架构师手里多了一个外挂：<strong>改完计算图之后，可以重新训练（或继续训练）让模型去适应新的信息流。</strong> YOCO 不是发现普通 Transformer 的第 25 层和第 35 层 KV 碰巧相等才去合并，而是主动把计算图改成只产一份 KV，再训模型学会只靠它干活；DeepSeek 也不是赌现成模型截断 128 滑窗不会掉点，而是在后训练里就把截断重放放进分布里训。</p>
       <p>把这件事进一步拆开，大模型系统优化其实分成了三个层次：</p>
       <ul>
-        <li><strong>Level 1：不改函数，优化执行</strong>（<span class="math"><i>f</i>&prime;(<i>x</i>) = <i>f</i>(<i>x</i>)</span>）。Kernel fusion（如后文 ExactLoop 的保精度融合）、精确前缀缓存复用、计算与通信重叠，严格保持计算语义不变，是传统 Infra 与编译器的主场。</li>
-        <li><strong>Level 2：允许近似，优化执行</strong>（<span class="math"><i>f</i>&prime;(<i>x</i>) &approx; <i>f</i>(<i>x</i>)</span>）。后训练量化、KV 压缩、免训练近似执行（例如推理期直接用 Loop Behind 提前吐字，或硬截断部分历史），权重不动，以可控的输出误差换取系统效率。</li>
-        <li><strong>Level 3：重新定义函数，再训练模型</strong>（<span class="math"><i>f</i><sub>&theta;,&Gscr;</sub>(<i>x</i>) &rarr; <i>f</i><sub>&theta;&prime;,&Gscr;&prime;</sub>(<i>x</i>)</span>）。YOCO、Engram、Loop Transformer，乃至把 128 位截断重放和 NVFP4 原生预训练直接拉进训练分布里。它不再要求守住原模型的计算语义，只要求新模型具备足够的任务能力。</li>
+        <li><strong>Level 1：不改函数，优化执行</strong>（<span class="math" data-tex="f&#x27;(x) = f(x)"><i>f</i>&prime;(<i>x</i>) = <i>f</i>(<i>x</i>)</span>）。Kernel fusion（如后文 ExactLoop 的保精度融合）、精确前缀缓存复用、计算与通信重叠，严格保持计算语义不变，是传统 Infra 与编译器的主场。</li>
+        <li><strong>Level 2：允许近似，优化执行</strong>（<span class="math" data-tex="f&#x27;(x) \approx f(x)"><i>f</i>&prime;(<i>x</i>) &approx; <i>f</i>(<i>x</i>)</span>）。后训练量化、KV 压缩、免训练近似执行（例如推理期直接用 Loop Behind 提前吐字，或硬截断部分历史），权重不动，以可控的输出误差换取系统效率。</li>
+        <li><strong>Level 3：重新定义函数，再训练模型</strong>（<span class="math" data-tex="f_{\theta,\mathcal{G}}(x) \to f_{\theta&#x27;,\mathcal{G}&#x27;}(x)"><i>f</i><sub>&theta;,&Gscr;</sub>(<i>x</i>) &rarr; <i>f</i><sub>&theta;&prime;,&Gscr;&prime;</sub>(<i>x</i>)</span>）。YOCO、Engram、Loop Transformer，乃至把 128 位截断重放和 NVFP4 原生预训练直接拉进训练分布里。它不再要求守住原模型的计算语义，只要求新模型具备足够的任务能力。</li>
       </ul>
       <p>第三层释放出的优化空间，是传统编译器根本触及不到的。甚至可以说，<strong>训练本身就是一种让神经网络适应系统优化的手段。</strong></p>
       <p>这也决定了未来的模型优化根本不能只盯着一个指标看。一次推理的真实耗时由计算、访存、跨卡通信与同步等待共同决定，而且工程上一直在拼命让它们彼此重叠；最终落到实际延迟上的，永远是没被盖住的那条关键路径。</p>
@@ -2186,7 +2191,7 @@
         </ol>
       </div>
 
-      <p>说到底，我们最终想最大化的既不是参数量、也不是单次 FLOPs 利用率或纸面 token/s，而是<strong>给定硬件约束下，单位资源投入能换来的有效智能</strong>。一旦参数 <span class="math">&theta;</span>、计算图 <span class="math">&Gscr;</span> 和系统调度策略 <span class="math">&Sscr;</span> 变成联合优化变量，模型架构与 Infra 之间那条曾经泾渭分明的墙，也就真的拆掉了。</p>
+      <p>说到底，我们最终想最大化的既不是参数量、也不是单次 FLOPs 利用率或纸面 token/s，而是<strong>给定硬件约束下，单位资源投入能换来的有效智能</strong>。一旦参数 <span class="math" data-tex="\theta">&theta;</span>、计算图 <span class="math" data-tex="\mathcal{G}">&Gscr;</span> 和系统调度策略 <span class="math" data-tex="\mathcal{S}">&Sscr;</span> 变成联合优化变量，模型架构与 Infra 之间那条曾经泾渭分明的墙，也就真的拆掉了。</p>
 
       <h2 id="references">参考资料</h2>
       <div class="refs-group-title">Loop Transformer 与隐式推理</div>
@@ -2422,6 +2427,26 @@
         rfLoopEl.addEventListener('input', updateRoofline);
         updateRoofline();
       }
+
+      // Progressive KaTeX rendering for all .math and .eq elements
+      function renderAllMath() {
+        if (!window.katex) return;
+        document.querySelectorAll('[data-tex]').forEach(function (el) {
+          if (el.dataset.katexRendered) return;
+          try {
+            window.katex.render(el.dataset.tex, el, {
+              displayMode: el.classList.contains('eq'),
+              throwOnError: false,
+              strict: false
+            });
+            el.dataset.katexRendered = '1';
+          } catch (e) {}
+        });
+      }
+      window.__renderAllMath = renderAllMath;
+      renderAllMath();
+      window.addEventListener('DOMContentLoaded', renderAllMath);
+      window.addEventListener('load', renderAllMath);
 
       // Active TOC highlight on scroll
       const tocLinks = Array.from(document.querySelectorAll('aside.toc a'));

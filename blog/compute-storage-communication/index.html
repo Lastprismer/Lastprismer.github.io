@@ -1888,6 +1888,8 @@
         </li>
       </ul>
 
+      <blockquote><p><strong>顺手夹带一条 OCR 圈的私货</strong>：写完上面三条，我突然想起师兄 2022 年在手写公式识别（HMER）里做的 <strong><a href="https://arxiv.org/abs/2207.04410">CoMER</a></strong>。它和 AttnRes 动的地方其实不同（AttnRes 沿深度加权聚合残差流，CoMER 修正的是 cross-attention 的打分），但放到这张计算图里看，招数如出一辙：标准 Transformer 算完 attention map 用完就扔，CoMER 把它留成运行时状态，跨步跨层传下去记下图像里哪些符号已经读过，顺带为了不破坏并行训练，先并行算一版初稿再精修，和上面 Recycler 的两遍并行妥协神似。当然，这种显式留存整张 attention map 的做法，一眼就是没法 apply 到 1M 上下文场景的，图一乐（x</p></blockquote>
+
       <h3 id="yoco-deepseek">3.3 YOCO 与 DeepSeek-V4.1-Flash：改写依赖，再反手丢掉缓存</h3>
       <p>如果说上面都在“多算”或“多传”，<strong><a href="https://papers.neurips.cc/paper_files/paper/2024/file/0df38cd13520747e1e64e5b123a78ef8-Paper-Conference.pdf">YOCO（NeurIPS 2024）</a></strong> 是真正从计算图依赖上切掉冗余的一刀。</p>
       <p>设想一个典型 Agent 场景：工具吐回 10,000 token 的编译日志，模型只需输出 100 token 的排查命令。在普通 Transformer 里，即便你根本不关心日志中间任何位置的预测，仍然必须把这 10,000 个位置从第 1 层算到顶层。因为最后生成答案时，第 30 层的 Q 要读旧位置在第 30 层算出来的 K、V。</p>
@@ -2205,6 +2207,7 @@
         <div>DeepSeek-V4.1-Flash: <a href="https://arxiv.org/html/2609.19969v1">Technical Report (arXiv:2609.19969)</a> · <a href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/inference/config.json">Official Inference Config</a></div>
         <div>Engram 与条件记忆: <a href="https://arxiv.org/abs/2601.07372">Conditional Memory via Scalable Lookup (arXiv:2601.07372)</a></div>
         <div>业界落地（iHC / Engram / N-gram）: <a href="https://huggingface.co/tencent/Hy4-flash">Tencent Hy4-flash (Hugging Face)</a> · <a href="https://huggingface.co/Qwen/Qwen3.8-Flash-Next">Qwen3.8-Flash-Next (Hugging Face)</a></div>
+        <div>CoMER（OCR 彩蛋）: <a href="https://arxiv.org/abs/2207.04410">CoMER: Modeling Coverage for Transformer-based Handwritten Mathematical Expression Recognition (ECCV 2022, arXiv:2207.04410)</a></div>
       </div>
 
       <footer class="post-footer">
